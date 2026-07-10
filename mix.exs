@@ -10,6 +10,8 @@ defmodule NOne.MixProject do
       version: @version,
       elixir: "~> 1.18",
       description: "Detect repeated Ecto query fingerprints inside logical operation boundaries.",
+      source_url: @source_url,
+      homepage_url: @source_url,
       aliases: aliases(),
       package: package(),
       docs: docs(),
@@ -32,10 +34,11 @@ defmodule NOne.MixProject do
 
   defp deps do
     [
-      {:telemetry, "1.3.0"},
-      {:plug, "1.16.1", optional: true},
+      {:telemetry, "~> 1.3"},
+      {:plug, "~> 1.16", optional: true},
       {:code_style, github: "kokjinsam/code_style", only: [:dev, :test], runtime: false},
-      {:credo, "1.7.18", only: [:dev, :test], runtime: false},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
       {:styler, "~> 1.11", only: [:dev, :test], runtime: false}
     ]
   end
@@ -53,13 +56,14 @@ defmodule NOne.MixProject do
 
   defp package do
     [
+      licenses: ["MIT"],
       links: %{"GitHub" => @source_url}
     ]
   end
 
   defp docs do
     [
-      extras: ["README.md"],
+      extras: ["README.md", "CHANGELOG.md"],
       main: "readme",
       source_ref: "v#{@version}",
       source_url: @source_url

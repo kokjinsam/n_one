@@ -5,7 +5,7 @@ Detect repeated Ecto query fingerprints inside logical operation boundaries.
 ## Install
 
 ```elixir
-{:n_one, github: "kokjinsam/n_one", only: [:dev, :test], runtime: false}
+{:n_one, "~> 0.1.0", only: [:dev, :test], runtime: false}
 ```
 
 ```elixir
