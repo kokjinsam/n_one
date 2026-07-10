@@ -10,20 +10,16 @@ defmodule NOne.InstrumentationTest do
   test "collect/3 fails closed when the installed query handler is missing" do
     assert :ok = :telemetry.detach(NOne.Instrumentation)
 
-    assert_raise NOne.ObservationError, ~r/no NOne query handler is installed/, fn ->
+    assert_raise NOne.ObservationError, ~r/query instrumentation is unavailable/, fn ->
       NOne.collect("reviews.index", [], fn -> :ok end)
+    end
+
+    assert_raise NOne.ObservationError, ~r/query instrumentation is unavailable/, fn ->
+      NOne.watch("reviews.index", [], fn -> :ok end)
     end
 
     restart_instrumentation()
     assert [%{id: NOne.Instrumentation}] = :telemetry.list_handlers(@event)
-  end
-
-  test "collect/3 fails closed when the query handler is lost during an operation" do
-    assert_raise NOne.ObservationError, ~r/query handler was lost during the operation/, fn ->
-      NOne.collect("reviews.index", [], fn ->
-        assert :ok = :telemetry.detach(NOne.Instrumentation)
-      end)
-    end
   end
 
   defp restart_instrumentation do

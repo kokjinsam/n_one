@@ -6,7 +6,6 @@ defmodule NOne.Report do
   defstruct operation: nil,
             query_count: 0,
             findings: [],
-            observation_errors: [],
             started_at: nil,
             finished_at: nil
 
@@ -14,16 +13,12 @@ defmodule NOne.Report do
           operation: term(),
           query_count: non_neg_integer(),
           findings: [NOne.Finding.t()],
-          observation_errors: [String.t()],
           started_at: integer() | nil,
           finished_at: integer() | nil
         }
 
   @doc "Returns whether the report contains repeated-query findings."
   def violation?(%__MODULE__{findings: findings}), do: findings != []
-
-  @doc "Returns whether query observation completed without internal errors."
-  def healthy?(%__MODULE__{observation_errors: errors}), do: errors == []
 
   @doc "Formats a repeated-query report for logs and assertion failures."
   def message(%__MODULE__{} = report) do

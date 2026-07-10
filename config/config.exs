@@ -7,7 +7,5 @@ if config_env() == :test do
     telemetry_prefix: [:n_one_test, :repo],
     log: false
 
-  config :n_one,
-    repos: [NOne.IntegrationRepo],
-    phoenix: [on_violation: :telemetry, max_occurrences: 1]
+  config :n_one, repos: [NOne.IntegrationRepo]
 end

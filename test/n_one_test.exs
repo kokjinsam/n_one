@@ -41,25 +41,6 @@ defmodule NOneTest do
     assert report.findings == []
   end
 
-  test "captured context lets child-process queries join the operation" do
-    {_result, report} =
-      NOne.collect("reviews.index", [max_occurrences: 1], fn ->
-        context = NOne.capture_context()
-
-        fn ->
-          NOne.with_context(context, fn ->
-            emit_query("SELECT u0.* FROM users AS u0 WHERE u0.id = $1", [1])
-            emit_query("SELECT u0.* FROM users AS u0 WHERE u0.id = $1", [2])
-          end)
-        end
-        |> Task.async()
-        |> Task.await()
-      end)
-
-    assert report.query_count == 2
-    assert [%NOne.Finding{occurrences: 2}] = report.findings
-  end
-
   test "nested operations both observe queries from the inner operation" do
     {_result, outer_report} =
       NOne.collect("request", [max_occurrences: 1], fn ->
@@ -157,23 +138,15 @@ defmodule NOneTest do
     end
   end
 
-  test "raise enforcement fails closed when observation failed" do
-    report = %NOne.Report{
-      operation: "reviews.index",
-      observation_errors: ["query handler failed"]
-    }
-
-    assert_raise NOne.ObservationError, ~r/NOne could not observe "reviews.index" reliably/, fn ->
-      NOne.enforce!(report, on_violation: :raise)
-    end
-  end
-
-  test "operation context is restored when the wrapped function raises" do
+  test "operation state is discarded when the wrapped function raises" do
     assert_raise RuntimeError, "boom", fn ->
       NOne.collect("reviews.index", [], fn -> raise "boom" end)
     end
 
-    assert %NOne.Context{operations: []} = NOne.capture_context()
+    assert {_result, %NOne.Report{query_count: 1}} =
+             NOne.collect("reviews.show", [], fn ->
+               emit_query("SELECT u0.* FROM users AS u0 WHERE u0.id = $1", [1])
+             end)
   end
 
   test "watch/3 raises in raise mode when repeated queries are found" do

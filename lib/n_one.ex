@@ -1,17 +1,15 @@
 defmodule NOne do
   @moduledoc """
-  Detects repeated Ecto query fingerprints across explicit operation contexts.
+  Detects repeated Ecto query fingerprints inside process-local operation boundaries.
 
   `watch/3` enforces a configured violation action, while `collect/3` returns a
-  report for assertions or custom handling. Queries from child processes join
-  an operation only when its captured context is attached with
-  `with_context/2`.
+  report for assertions or custom handling. Nested boundaries observe the same
+  queries, while work in another process remains isolated.
   """
 
   alias NOne.Config
-  alias NOne.Context
   alias NOne.Instrumentation
-  alias NOne.Operation
+  alias NOne.OperationStack
   alias NOne.Report
 
   require Logger
@@ -38,31 +36,12 @@ defmodule NOne do
   @doc """
   Runs `fun` inside an operation and returns `{result, report}`.
 
-  Collection always fails closed with `NOne.ObservationError` if NOne cannot
-  observe the operation reliably.
+  Raises `NOne.ObservationError` when query instrumentation is unavailable.
   """
   def collect(operation, opts \\ [], fun) when is_function(fun, 0) do
     config = Config.new(opts)
-    {result, report} = run_operation(operation, config, fun)
-    ensure_healthy!(report)
-    {result, report}
-  end
-
-  @doc """
-  Captures the operations active in the current process.
-
-  Pass the returned context to `with_context/2` inside child processes whose
-  queries should join those operations.
-  """
-  def capture_context do
-    Context.capture()
-  end
-
-  @doc """
-  Runs `fun` with a previously captured operation context attached.
-  """
-  def with_context(%Context{} = context, fun) when is_function(fun, 0) do
-    Context.attach(context, fun)
+    Instrumentation.ensure_query_handler!()
+    run_operation(operation, config, fun)
   end
 
   @doc """
@@ -71,10 +50,8 @@ defmodule NOne do
   def enforce!(report, opts_or_config \\ [])
 
   def enforce!(%Report{} = report, %Config{} = config) do
-    if Report.healthy?(report) do
-      enforce_violation(report, config)
-    else
-      handle_observation_error(report, config)
+    if Report.violation?(report) do
+      handle_violation(report, config)
     end
 
     :ok
@@ -90,69 +67,24 @@ defmodule NOne do
     if Config.off?(config) do
       fun.()
     else
+      Instrumentation.ensure_query_handler!()
       {result, report} = run_operation(operation, config, fun)
       enforce!(report, config)
       result
     end
   end
 
-  defp enforce_violation(report, config) do
-    if Report.violation?(report) do
-      handle_violation(report, config)
-    end
-  end
-
   defp run_operation(name, config, fun) do
-    operation = Operation.open(name, config)
-    observation_token = Instrumentation.observation_token()
-
-    if observation_token == :error do
-      Operation.record_observation_error(operation, "no NOne query handler is installed")
-    end
+    operation_id = OperationStack.open(name, config)
 
     try do
-      result = NOne.Context.Process.with_operation(operation, fun)
-
-      if Instrumentation.observation_lost?(observation_token) do
-        Operation.record_observation_error(operation, "NOne query handler was lost during the operation")
-      end
-
-      report = Operation.finish(operation)
+      result = fun.()
+      report = OperationStack.finish(operation_id)
       {result, report}
     after
-      Operation.close(operation)
+      OperationStack.close(operation_id)
     end
   end
-
-  defp ensure_healthy!(%Report{} = report) do
-    if Report.healthy?(report) do
-      :ok
-    else
-      raise NOne.ObservationError,
-        operation: report.operation,
-        errors: report.observation_errors
-    end
-  end
-
-  defp handle_observation_error(report, %Config{on_violation: :raise}) do
-    ensure_healthy!(report)
-  end
-
-  defp handle_observation_error(report, %Config{on_violation: :log}) do
-    report.observation_errors
-    |> Enum.map_join("\n", &"* #{&1}")
-    |> then(&Logger.error("NOne observation failed during #{inspect(report.operation)}:\n#{&1}"))
-  end
-
-  defp handle_observation_error(report, %Config{on_violation: :telemetry}) do
-    :telemetry.execute(
-      [:n_one, :observation_error],
-      %{error_count: length(report.observation_errors)},
-      %{operation: report.operation, report: report}
-    )
-  end
-
-  defp handle_observation_error(_report, %Config{on_violation: :off}), do: :ok
 
   defp handle_violation(report, %Config{on_violation: :log}) do
     report

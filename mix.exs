@@ -9,7 +9,7 @@ defmodule NOne.MixProject do
       app: :n_one,
       version: @version,
       elixir: "~> 1.18",
-      description: "Detect repeated Ecto query fingerprints across explicit operation contexts.",
+      description: "Detect repeated Ecto query fingerprints inside process-local operation boundaries.",
       source_url: @source_url,
       homepage_url: @source_url,
       elixirc_paths: elixirc_paths(Mix.env()),
@@ -38,6 +38,7 @@ defmodule NOne.MixProject do
   defp deps do
     [
       {:telemetry, "~> 1.3"},
+      {:plug, "~> 1.16", optional: true},
       {:code_style, "~> 0.1.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ecto_sql, "~> 3.14", only: :test},

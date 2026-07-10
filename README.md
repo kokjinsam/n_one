@@ -1,6 +1,6 @@
 # NOne
 
-Detect repeated Ecto query fingerprints across explicit operation contexts.
+Detect repeated Ecto query fingerprints inside process-local operation boundaries.
 
 ## Install
 
@@ -15,7 +15,7 @@ instrumentation only where you want it:
 config :n_one,
   enabled: config_env() in [:dev, :test],
   repos: [MyApp.Repo],
-  on_violation: :log,
+  on_violation: :raise,
   max_occurrences: 3
 ```
 
@@ -23,8 +23,8 @@ NOne installs one query handler for each configured Repo event. Individual
 operations do not attach global Telemetry handlers.
 
 When `enabled: false`, `watch/3` is an inert boundary that only runs the wrapped
-function. `collect/3` remains a fail-closed assertion API and raises
-`NOne.ObservationError` when instrumentation is unavailable.
+function. `collect/3` and enabled `watch/3` raise `NOne.ObservationError` when
+instrumentation is unavailable.
 
 ## Operation boundaries
 
@@ -38,36 +38,34 @@ end)
 of the same fingerprint. Use `NOne.collect/3` when you want the report instead
 of automatic enforcement.
 
-Queries from another process are isolated unless it explicitly joins the
-operation:
-
-```elixir
-context = NOne.capture_context()
-
-Task.async(fn ->
-  NOne.with_context(context, fn ->
-    Reviews.load_details()
-  end)
-end)
-|> Task.await()
-```
-
-Only concurrency boundaries need context propagation; query functions remain
-unchanged. Nested operations both observe queries emitted by the inner
-operation.
+Operations are process-local. Queries executed by a child task or another
+process are not part of the boundary. Nested operations in the same process
+both observe queries emitted by the inner operation.
 
 ## Phoenix
 
-Use Phoenix router-dispatch lifecycle events as request-operation boundaries:
+Place `NOne.Phoenix` immediately before your router in the endpoint:
 
 ```elixir
-config :n_one,
-  phoenix: [on_violation: :log, max_occurrences: 3]
+plug NOne.Phoenix
+plug MyAppWeb.Router
 ```
 
-Router dispatches close on both `:stop` and `:exception`. The Phoenix adapter
-supports `:log`, `:telemetry`, and `:off`; use an explicit `NOne.watch/3` or the
-ExUnit helper when violations must raise.
+The plug opens a process-local operation and finishes it in a `before_send`
+callback. With the default `:raise` policy, repeated queries raise
+`NOne.Violation` before a successful response is transmitted.
+
+If a controller or router already raised, the Phoenix router exception event
+cancels the operation before error rendering. That original exception remains
+the reported failure, and the idempotent response callback does not enforce the
+operation again.
+
+`:log` and `:telemetry` report findings while allowing the response. `:off` and
+`enabled: false` bypass the plug entirely. Phoenix uses the same application
+policy as manual boundaries; there is no nested Phoenix configuration.
+
+The operation covers work in the request process. LiveView events, channels,
+jobs, and spawned tasks run in other processes and are not included.
 
 ## Filtering
 

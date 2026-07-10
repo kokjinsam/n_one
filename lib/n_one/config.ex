@@ -5,7 +5,7 @@ defmodule NOne.Config do
   @operation_options ~w(on_violation max_occurrences commands ignore_sources ignore_queries)a
   @removed_application_options ~w(mode max_repeats include ignore telemetry_events)a
 
-  defstruct on_violation: :log,
+  defstruct on_violation: :raise,
             max_occurrences: 3,
             commands: :all,
             ignore_sources: [],
@@ -25,7 +25,7 @@ defmodule NOne.Config do
     validate_keyword_list!(opts)
     validate_options!(opts)
     defaults = Application.get_all_env(:n_one)
-    on_violation = Keyword.get(opts, :on_violation, Keyword.get(defaults, :on_violation, :log))
+    on_violation = Keyword.get(opts, :on_violation, Keyword.get(defaults, :on_violation, :raise))
 
     max_occurrences =
       Keyword.get(opts, :max_occurrences, Keyword.get(defaults, :max_occurrences, 3))
@@ -78,18 +78,6 @@ defmodule NOne.Config do
       |> validate_telemetry_events!()
     else
       []
-    end
-  end
-
-  def phoenix_config do
-    if enabled?() do
-      case Application.get_env(:n_one, :phoenix, false) do
-        false -> nil
-        nil -> nil
-        true -> validate_phoenix_config!(new())
-        opts when is_list(opts) -> opts |> new() |> validate_phoenix_config!()
-        value -> raise ArgumentError, "expected :phoenix to be false, true, or a keyword list, got: #{inspect(value)}"
-      end
     end
   end
 
@@ -218,13 +206,4 @@ defmodule NOne.Config do
             "expected configured telemetry events to be non-empty lists of atoms, got: #{inspect(events)}"
     end
   end
-
-  defp validate_phoenix_config!(%__MODULE__{on_violation: :raise}) do
-    raise ArgumentError,
-          "NOne Phoenix lifecycle instrumentation cannot use :raise; use :log, :telemetry, or :off"
-  end
-
-  defp validate_phoenix_config!(%__MODULE__{on_violation: :off}), do: nil
-
-  defp validate_phoenix_config!(config), do: config
 end
