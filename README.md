@@ -51,6 +51,19 @@ plug NOne.Phoenix
 plug MyAppWeb.Router
 ```
 
+The request lifecycle is:
+
+1. `NOne.Instrumentation` installs one global handler for the configured Repo
+   query events.
+2. `NOne.Phoenix` opens a process-local operation when the request enters the
+   plug.
+3. Repo Telemetry events emitted in that process record queries in the active
+   operation.
+4. The plug's `before_send` callback finishes the operation and enforces its
+   report before the response is transmitted.
+5. If the controller or router already failed, the Phoenix router exception
+   event cancels the operation before error rendering.
+
 The plug opens a process-local operation and finishes it in a `before_send`
 callback. With the default `:raise` policy, repeated queries raise
 `NOne.Violation` before a successful response is transmitted.
