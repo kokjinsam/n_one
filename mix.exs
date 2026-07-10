@@ -36,7 +36,7 @@ defmodule NOne.MixProject do
     [
       {:telemetry, "~> 1.3"},
       {:plug, "~> 1.16", optional: true},
-      {:code_style, github: "kokjinsam/code_style", only: [:dev, :test], runtime: false},
+      {:code_style, "~> 0.1.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
       {:styler, "~> 1.11", only: [:dev, :test], runtime: false}
