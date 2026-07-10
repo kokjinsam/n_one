@@ -3,11 +3,20 @@ defmodule NOne.ExUnitTest do
 
   import NOne.ExUnit
 
-  @event [:n_one_ex_unit_test, :repo, :query]
+  @event [:n_one_test, :repo, :query]
 
   test "assert_no_repeated_queries returns the block result" do
     result =
-      assert_no_repeated_queries "reviews.show", telemetry_events: [@event], max_repeats: 1 do
+      assert_no_repeated_queries "reviews.show", max_occurrences: 1 do
+        emit_query([1])
+      end
+
+    assert result == :ok
+  end
+
+  test "assert_no_repeated_queries supports the default options" do
+    result =
+      assert_no_repeated_queries "reviews.show" do
         emit_query([1])
       end
 
@@ -16,7 +25,7 @@ defmodule NOne.ExUnitTest do
 
   test "assert_no_repeated_queries fails when query fingerprints repeat" do
     assert_raise ExUnit.AssertionError, ~r/NOne detected 1 repeated query/, fn ->
-      assert_no_repeated_queries "reviews.index", telemetry_events: [@event], max_repeats: 1 do
+      assert_no_repeated_queries "reviews.index", max_occurrences: 1 do
         emit_query([1])
         emit_query([2])
       end
