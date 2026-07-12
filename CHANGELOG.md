@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Removed
+
+- Remove the misleading `commands` filter and `NOne.Finding.command` field;
+  source and exact/regex query filters remain available.
+
+### Changed
+
+- Make `NOne.ExUnit.assert_no_repeated_queries/2` allow only one occurrence by
+  default while preserving explicit `max_occurrences` overrides.
+
+### Fixed
+
+- Detach query instrumentation when the application stops and fail closed when
+  instrumentation disappears or restarts during an operation.
+
 ## [0.2.0] - 2026-07-10
 
 ### Changed

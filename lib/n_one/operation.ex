@@ -32,13 +32,13 @@ defmodule NOne.Operation do
   def record(%__MODULE__{} = operation, metadata) when is_map(metadata) do
     query = normalize_query(Map.get(metadata, :query, ""))
     source = Map.get(metadata, :source)
-    command = Fingerprint.command(query)
     operation = %{operation | query_count: operation.query_count + 1}
 
-    if Config.included_command?(operation.config, command) and
-         not Config.ignored?(operation.config, source, query) do
+    if Config.ignored?(operation.config, source, query) do
+      operation
+    else
       fingerprint = Fingerprint.query(query)
-      group_key = {source, command, fingerprint}
+      group_key = {source, fingerprint}
       params_hash = metadata |> Map.get(:params) |> Fingerprint.params_hash()
 
       group =
@@ -48,8 +48,6 @@ defmodule NOne.Operation do
         |> Map.update!(:param_sets, &MapSet.put(&1, params_hash))
 
       %{operation | groups: Map.put(operation.groups, group_key, group)}
-    else
-      operation
     end
   end
 
@@ -59,17 +57,16 @@ defmodule NOne.Operation do
       |> Enum.filter(fn {_key, group} ->
         group.occurrences > operation.config.max_occurrences
       end)
-      |> Enum.map(fn {{source, command, fingerprint}, group} ->
+      |> Enum.map(fn {{source, fingerprint}, group} ->
         %Finding{
           source: source,
-          command: command,
           fingerprint: fingerprint,
           occurrences: group.occurrences,
           unique_param_sets: MapSet.size(group.param_sets)
         }
       end)
       |> Enum.sort_by(fn finding ->
-        {-finding.occurrences, inspect(finding.source), finding.command || "", finding.fingerprint}
+        {-finding.occurrences, inspect(finding.source), finding.fingerprint}
       end)
 
     %Report{

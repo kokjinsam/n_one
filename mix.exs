@@ -41,9 +41,11 @@ defmodule NOne.MixProject do
       {:plug, "~> 1.16", optional: true},
       {:code_style, "~> 0.1.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.4.7", only: [:dev, :test], runtime: false},
       {:ecto_sql, "~> 3.14", only: :test},
       {:ecto_sqlite3, "~> 0.24.1", only: :test},
       {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
+      {:phoenix, "~> 1.8.9", only: :test},
       {:styler, "~> 1.11", only: [:dev, :test], runtime: false}
     ]
   end
@@ -54,7 +56,8 @@ defmodule NOne.MixProject do
         "format --check-formatted",
         "compile --warnings-as-errors",
         "credo --strict",
-        "test"
+        "test",
+        "dialyzer"
       ]
     ]
   end

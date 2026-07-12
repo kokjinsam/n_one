@@ -19,7 +19,6 @@ defmodule NOneTest do
              %NOne.Finding{
                occurrences: 2,
                source: "users",
-               command: "SELECT",
                unique_param_sets: 2
              }
            ] = report.findings
@@ -96,9 +95,8 @@ defmodule NOneTest do
         "reviews.index",
         [
           max_occurrences: 1,
-          commands: ["select"],
           ignore_sources: ["schema_migrations"],
-          ignore_queries: ["SELECT 1", ~r/FROM audits/]
+          ignore_queries: ["SELECT 1", ~r/FROM audits/, ~r/^UPDATE/]
         ],
         fn ->
           emit_query("UPDATE users SET active = TRUE", [])
@@ -118,7 +116,6 @@ defmodule NOneTest do
 
     assert [
              %NOne.Finding{
-               command: "SELECT",
                source: "users",
                occurrences: 2,
                unique_param_sets: 2

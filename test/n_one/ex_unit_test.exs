@@ -23,6 +23,15 @@ defmodule NOne.ExUnitTest do
     assert result == :ok
   end
 
+  test "assert_no_repeated_queries rejects a repeated fingerprint by default" do
+    assert_raise ExUnit.AssertionError, ~r/NOne detected 1 repeated query/, fn ->
+      assert_no_repeated_queries "reviews.show" do
+        emit_query([1])
+        emit_query([2])
+      end
+    end
+  end
+
   test "assert_no_repeated_queries fails when query fingerprints repeat" do
     assert_raise ExUnit.AssertionError, ~r/NOne detected 1 repeated query/, fn ->
       assert_no_repeated_queries "reviews.index", max_occurrences: 1 do

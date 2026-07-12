@@ -42,20 +42,24 @@ defmodule NOne.Phoenix do
       if Config.off?(config) do
         conn
       else
-        Instrumentation.ensure_query_handler!()
+        observation_token = Instrumentation.observation_token!()
         operation_id = conn |> operation_name() |> OperationStack.open(config, :phoenix)
-        register_before_send(conn, &finish_response(&1, operation_id, config))
+
+        register_before_send(conn, fn conn ->
+          finish_response(conn, operation_id, observation_token, config)
+        end)
       end
     end
 
-    defp finish_response(conn, operation_id, config) do
+    defp finish_response(conn, operation_id, observation_token, config) do
       case OperationStack.finish_if_open(operation_id) do
-        {:ok, report} -> enforce_response(conn, report, config)
+        {:ok, report} -> enforce_response(conn, report, observation_token, config)
         :closed -> conn
       end
     end
 
-    defp enforce_response(conn, report, config) do
+    defp enforce_response(conn, report, observation_token, config) do
+      Instrumentation.ensure_observation!(observation_token)
       NOne.enforce!(report, config)
       conn
     end

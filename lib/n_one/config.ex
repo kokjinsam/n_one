@@ -2,12 +2,11 @@ defmodule NOne.Config do
   @moduledoc false
 
   @violation_actions ~w(off log raise telemetry)a
-  @operation_options ~w(on_violation max_occurrences commands ignore_sources ignore_queries)a
-  @removed_application_options ~w(mode max_repeats include ignore telemetry_events)a
+  @operation_options ~w(on_violation max_occurrences ignore_sources ignore_queries)a
+  @removed_application_options ~w(mode max_repeats include ignore telemetry_events commands)a
 
   defstruct on_violation: :raise,
             max_occurrences: 3,
-            commands: :all,
             ignore_sources: [],
             ignore_queries: []
 
@@ -15,7 +14,6 @@ defmodule NOne.Config do
   @type t :: %__MODULE__{
           on_violation: violation_action(),
           max_occurrences: pos_integer(),
-          commands: :all | MapSet.t(String.t()),
           ignore_sources: [String.t() | nil],
           ignore_queries: [String.t() | Regex.t()]
         }
@@ -30,7 +28,6 @@ defmodule NOne.Config do
     max_occurrences =
       Keyword.get(opts, :max_occurrences, Keyword.get(defaults, :max_occurrences, 3))
 
-    commands = Keyword.get(opts, :commands, Keyword.get(defaults, :commands, :all))
     ignore_sources = Keyword.get(opts, :ignore_sources, Keyword.get(defaults, :ignore_sources, []))
     ignore_queries = Keyword.get(opts, :ignore_queries, Keyword.get(defaults, :ignore_queries, []))
 
@@ -40,7 +37,6 @@ defmodule NOne.Config do
     %__MODULE__{
       on_violation: on_violation,
       max_occurrences: max_occurrences,
-      commands: normalize_commands!(commands),
       ignore_sources: validate_ignore_sources!(ignore_sources),
       ignore_queries: validate_ignore_queries!(ignore_queries)
     }
@@ -79,12 +75,6 @@ defmodule NOne.Config do
     else
       []
     end
-  end
-
-  def included_command?(%__MODULE__{commands: :all}, _command), do: true
-
-  def included_command?(%__MODULE__{commands: commands}, command) do
-    MapSet.member?(commands, command)
   end
 
   def ignored?(%__MODULE__{} = config, source, query) do
@@ -156,20 +146,6 @@ defmodule NOne.Config do
   defp validate_max_occurrences!(max_occurrences) do
     raise ArgumentError,
           "expected :max_occurrences to be a positive integer, got: #{inspect(max_occurrences)}"
-  end
-
-  defp normalize_commands!(:all), do: :all
-
-  defp normalize_commands!(commands) when is_list(commands) do
-    MapSet.new(commands, fn
-      command when is_atom(command) -> command |> Atom.to_string() |> String.upcase()
-      command when is_binary(command) -> String.upcase(command)
-      command -> raise ArgumentError, "expected command to be an atom or string, got: #{inspect(command)}"
-    end)
-  end
-
-  defp normalize_commands!(commands) do
-    raise ArgumentError, "expected :commands to be :all or a list, got: #{inspect(commands)}"
   end
 
   defp validate_ignore_sources!(sources) when is_list(sources) do

@@ -17,19 +17,5 @@ defmodule NOne.Fingerprint do
 
   def query(other), do: inspect(other)
 
-  def command(query) when is_binary(query) do
-    query
-    |> String.trim_leading()
-    |> String.split(~r/\s+/, parts: 2)
-    |> List.first()
-    |> case do
-      nil -> nil
-      "" -> nil
-      command -> String.upcase(command)
-    end
-  end
-
-  def command(_other), do: nil
-
   def params_hash(params), do: :erlang.phash2(params || [])
 end

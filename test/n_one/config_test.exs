@@ -9,8 +9,7 @@ defmodule NOne.ConfigTest do
   test "operation options reject malformed values" do
     invalid_options = [
       {[on_violation: :unknown], ~r/on_violation/},
-      {[commands: :select], ~r/commands/},
-      {[commands: [:select, 1]], ~r/command/},
+      {[commands: [:select]], ~r/unknown NOne option.*commands/},
       {[ignore_sources: :none], ~r/ignore_sources/},
       {[ignore_sources: [123]], ~r/ignore_sources/},
       {[ignore_queries: :none], ~r/ignore_queries/},
@@ -29,7 +28,7 @@ defmodule NOne.ConfigTest do
   end
 
   test "removed application options fail fast" do
-    removed_options = [:mode, :max_repeats, :include, :ignore, :telemetry_events]
+    removed_options = [:mode, :max_repeats, :include, :ignore, :telemetry_events, :commands]
 
     on_exit(fn -> Enum.each(removed_options, &Application.delete_env(:n_one, &1)) end)
 

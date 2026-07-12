@@ -87,7 +87,6 @@ Operation options use explicit shapes:
 ```elixir
 NOne.watch(
   "reviews.index",
-  commands: [:select],
   ignore_sources: ["schema_migrations"],
   ignore_queries: [~r/health_check/]
 ) do

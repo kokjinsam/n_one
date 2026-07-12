@@ -29,11 +29,10 @@ defmodule NOne.Report do
     details =
       Enum.map_join(report.findings, "\n", fn finding ->
         source = finding.source || "unknown source"
-        command = finding.command || "unknown"
 
         repeats = finding.occurrences - 1
 
-        "* #{finding.occurrences} occurrence(s), #{repeats} repeat(s): #{command} on #{source} " <>
+        "* #{finding.occurrences} occurrence(s), #{repeats} repeat(s) on #{source} " <>
           "(#{finding.unique_param_sets} unique param set(s)): #{finding.fingerprint}"
       end)
 

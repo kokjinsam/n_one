@@ -21,7 +21,6 @@ defmodule NOne do
 
     * `:on_violation` - `:log`, `:raise`, `:telemetry`, or `:off`
     * `:max_occurrences` - allowed occurrences before a fingerprint is reported
-    * `:commands` - `:all` or a list such as `[:select, :update]`
     * `:ignore_sources` - exact Ecto source names to ignore
     * `:ignore_queries` - exact query strings or regular expressions to ignore
   """
@@ -40,8 +39,8 @@ defmodule NOne do
   """
   def collect(operation, opts \\ [], fun) when is_function(fun, 0) do
     config = Config.new(opts)
-    Instrumentation.ensure_query_handler!()
-    run_operation(operation, config, fun)
+    observation_token = Instrumentation.observation_token!()
+    run_operation(operation, config, observation_token, fun)
   end
 
   @doc """
@@ -67,18 +66,19 @@ defmodule NOne do
     if Config.off?(config) do
       fun.()
     else
-      Instrumentation.ensure_query_handler!()
-      {result, report} = run_operation(operation, config, fun)
+      observation_token = Instrumentation.observation_token!()
+      {result, report} = run_operation(operation, config, observation_token, fun)
       enforce!(report, config)
       result
     end
   end
 
-  defp run_operation(name, config, fun) do
+  defp run_operation(name, config, observation_token, fun) do
     operation_id = OperationStack.open(name, config)
 
     try do
       result = fun.()
+      Instrumentation.ensure_observation!(observation_token)
       report = OperationStack.finish(operation_id)
       {result, report}
     after

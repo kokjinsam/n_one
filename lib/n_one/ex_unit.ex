@@ -21,7 +21,7 @@ defmodule NOne.ExUnit do
   defp build_assertion(operation, opts, block) do
     quote do
       {result, report} =
-        NOne.collect(unquote(operation), unquote(opts), fn ->
+        NOne.collect(unquote(operation), Keyword.put_new(unquote(opts), :max_occurrences, 1), fn ->
           unquote(block)
         end)
 

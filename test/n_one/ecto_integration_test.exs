@@ -11,7 +11,7 @@ defmodule NOne.EctoIntegrationTest do
 
   test "collect/3 observes real Ecto Repo queries" do
     {_result, report} =
-      NOne.collect("reviews.index", [max_occurrences: 1, commands: [:select]], fn ->
+      NOne.collect("reviews.index", [max_occurrences: 1], fn ->
         SQL.query!(NOne.IntegrationRepo, "SELECT ? AS id", [1])
         SQL.query!(NOne.IntegrationRepo, "SELECT ? AS id", [2])
       end)
@@ -20,7 +20,6 @@ defmodule NOne.EctoIntegrationTest do
 
     assert [
              %NOne.Finding{
-               command: "SELECT",
                occurrences: 2,
                unique_param_sets: 2
              }

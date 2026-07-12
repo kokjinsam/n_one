@@ -18,8 +18,17 @@ defmodule NOne.Instrumentation do
     query_events != [] and Enum.all?(query_events, &handler_installed?/1)
   end
 
-  def ensure_query_handler! do
-    if query_handler_installed?() do
+  def observation_token! do
+    with true <- query_handler_installed?(),
+         token when is_reference(token) <- call(:observation_token) do
+      token
+    else
+      _unavailable -> raise NOne.ObservationError
+    end
+  end
+
+  def ensure_observation!(observation_token) when is_reference(observation_token) do
+    if observation_token!() == observation_token do
       :ok
     else
       raise NOne.ObservationError
@@ -28,6 +37,7 @@ defmodule NOne.Instrumentation do
 
   @impl GenServer
   def init(:ok) do
+    Process.flag(:trap_exit, true)
     Config.validate_application_env!()
     query_events = Config.telemetry_events()
 
@@ -46,7 +56,12 @@ defmodule NOne.Instrumentation do
       :ok = :telemetry.attach_many(@handler_id, events, &__MODULE__.handle_event/4, handler_config)
     end
 
-    {:ok, %{}}
+    {:ok, %{observation_token: make_ref()}}
+  end
+
+  @impl GenServer
+  def handle_call(:observation_token, _from, state) do
+    {:reply, state.observation_token, state}
   end
 
   @impl GenServer
@@ -75,5 +90,11 @@ defmodule NOne.Instrumentation do
     event
     |> :telemetry.list_handlers()
     |> Enum.any?(&(&1.id == @handler_id))
+  end
+
+  defp call(request) do
+    GenServer.call(__MODULE__, request)
+  catch
+    :exit, _reason -> :unavailable
   end
 end
