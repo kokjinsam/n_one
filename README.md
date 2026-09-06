@@ -1,195 +1,167 @@
-# NOne
+# EctoEcho
 
-Detect repeated Ecto query fingerprints inside process-local operation boundaries.
+EctoEcho detects repeated executions of equivalent Ecto SQL within logical operations. A finding is a performance diagnostic. It is not proof of an N+1 query or a correctness problem.
 
-## Install
+EctoEcho reports a runtime fact from exercised code. A static query-in-loop Credo check reports a separate source-code signal. Use both signals independently.
 
-```elixir
-{:n_one, "~> 0.2.0"}
-```
+## Installation
 
-Keep the library available in every compile environment, then enable query
-instrumentation only where you want it:
+Add EctoEcho to the environments where you want diagnostics:
 
 ```elixir
-config :n_one,
-  enabled: config_env() in [:dev, :test],
-  repos: [MyApp.Repo],
-  on_violation: :raise,
-  max_occurrences: 3,
-  min_parameter_variants: 1
-```
-
-NOne installs one query handler for each configured Repo event. Individual
-operations do not attach global Telemetry handlers.
-
-When `enabled: false`, `watch/3` is an inert boundary that only runs the wrapped
-function. `collect/3` and enabled `watch/3` raise `NOne.ObservationError` when
-instrumentation is unavailable.
-
-## Operation boundaries
-
-```elixir
-NOne.watch("reviews.index", [max_occurrences: 1], fn ->
-  Reviews.list_reviews(workspace)
-end)
-```
-
-`max_occurrences: 1` allows the first query and reports the second occurrence
-of the same fingerprint. `min_parameter_variants` is a positive integer and
-defaults to `1`. Set it to `2` when a repeated group must also contain at least
-two approximate parameter variants. Parameter hashes provide approximate
-variant counts. NOne does not retain parameter values.
-
-Use `NOne.collect/3` when you want the report instead of automatic enforcement.
-The report contains confirmed `findings` and explicit `indeterminate` groups.
-An indeterminate group exceeded `max_occurrences`, but missing parameter
-metadata could change a result that is below `min_parameter_variants`.
-
-Operations are process-local. Queries executed by a child task or another
-process are not part of the boundary. Nested operations in the same process
-both observe queries emitted by the inner operation.
-
-## Phoenix
-
-Place `NOne.Phoenix` immediately before your router in the endpoint:
-
-```elixir
-plug NOne.Phoenix
-plug MyAppWeb.Router
-```
-
-The request lifecycle is:
-
-1. `NOne.Instrumentation` installs one global handler for the configured Repo
-   query events.
-2. `NOne.Phoenix` opens a process-local operation when the request enters the
-   plug.
-3. Repo Telemetry events emitted in that process record queries in the active
-   operation.
-4. The plug's `before_send` callback finishes the operation and enforces its
-   report before the response is transmitted.
-5. If the controller or router already failed, the Phoenix router exception
-   event cancels the operation before error rendering.
-
-The plug opens a process-local operation and finishes it in a `before_send`
-callback. With the default `:raise` policy, repeated queries raise
-`NOne.Violation` before a successful response is transmitted.
-
-If a controller or router already raised, the Phoenix router exception event
-cancels the operation before error rendering. That original exception remains
-the reported failure, and the idempotent response callback does not enforce the
-operation again.
-
-`:log` and `:telemetry` report findings while allowing the response. `:off` and
-`enabled: false` bypass the plug entirely. Phoenix uses the same application
-policy as manual boundaries; there is no nested Phoenix configuration.
-
-The operation covers work in the request process. LiveView events, channels,
-jobs, and spawned tasks run in other processes and are not included.
-
-## Filtering
-
-Operation options use explicit shapes:
-
-```elixir
-NOne.watch(
-  "reviews.index",
+def deps do
   [
-    ignore_sources: ["schema_migrations"],
-    ignore_queries: [~r/health_check/]
-  ],
-  fn -> Reviews.list_reviews(workspace) end
-)
-```
-
-Ignored queries still contribute to `report.query_count`; filtering controls
-findings, not the observed total.
-
-## Report details
-
-NOne groups queries by Repo, Ecto source, and SQL fingerprint. Two Repos never
-share a group, even when they use the same Telemetry event prefix. A finding
-reports:
-
-- Repo and source.
-- Occurrence count and approximate known parameter-variant count.
-- A `same`, `varied`, or `incomplete` parameter pattern. Varied parameters are
-  possible N+1 evidence, not proof.
-- The first usable application call-site frame as a sample, when Ecto supplies
-  stack metadata. NOne keeps the frame arity and location, but it does not keep
-  argument values.
-- Accumulated Ecto `total_time` in native units and the number of timed
-  occurrences. The formatted message converts this value to microseconds and
-  keeps it separate from operation elapsed time.
-
-Enable Ecto stack metadata on a Repo when you want sample call sites:
-
-```elixir
-config :my_app, MyApp.Repo, stacktrace: true
-```
-
-Use `application_modules: [MyApp]` on an operation or in the application
-configuration to restrict call-site selection to those module namespaces.
-Call sites do not affect grouping. Missing call-site or timing metadata does
-not disable detection.
-
-When parameter metadata is absent or `nil`, NOne marks that occurrence as
-unknown. An empty list is a known parameter set. A minimum of `1` keeps
-occurrence-based detection active when parameter metadata is unavailable. For
-a larger minimum, enough known variants confirm a finding. If missing values
-could change a below-threshold result, `collect/3` returns an indeterminate
-group. The ExUnit helper fails on that result. `watch/3` applies its configured
-action for both categories when one report contains confirmed and indeterminate
-groups. `:raise` gives the indeterminate result precedence and uses
-`NOne.ObservationError`.
-
-## SQL normalization
-
-NOne uses a small lexical scanner, not a full SQL parser. It normalizes common
-numeric and single-quoted literals, PostgreSQL positional placeholders, and
-PostgreSQL dollar-quoted literals. It collapses whitespace only outside quoted
-text. It preserves double-quoted, backtick-quoted, and bracket-quoted
-identifiers, and it recognizes line and block comments without normalizing
-their contents. Line-comment endings remain in the fingerprint.
-
-Malformed quoted text, nested block comments, unsupported dollar-quote tags,
-or PostgreSQL escape strings keep their complete original identity. Normalized
-and original fallback identities remain separate
-inside NOne. Vendor-specific SQL syntax outside these limits can produce
-separate fingerprints.
-
-## ExUnit
-
-Use the ExUnit helper for focused regression tests:
-
-```elixir
-import NOne.ExUnit
-
-assert_no_repeated_queries "reviews.index", max_occurrences: 1 do
-  Reviews.list_reviews(workspace)
+    {:ecto_echo, "~> 0.2", only: [:dev, :test]}
+  ]
 end
 ```
 
-The ExUnit helper defaults to `max_occurrences: 1` and
-`min_parameter_variants: 1`.
+Configure every Repo that EctoEcho must observe:
+
+```elixir
+config :ecto_echo,
+  enabled: true,
+  repos: [MyApp.Repo],
+  max_occurrences: 3,
+  application_modules: [MyApp],
+  logger: config_env() == :dev
+```
+
+Each Repo must have a normal Ecto `:telemetry_prefix`. EctoEcho attaches one handler to each resulting query event. Invalid or unknown static configuration fails when the application starts.
+
+## Operations
+
+Use `observe/3` at a request, job, command, or event boundary:
+
+```elixir
+EctoEcho.observe("billing.refresh", fn ->
+  Billing.refresh_accounts()
+end)
+```
+
+The wrapped work runs once. EctoEcho publishes `[:ecto_echo, :operation, :stop]` after a complete observation and returns the application result. Repeated-query findings and diagnostic failures do not replace that result. An application exception, throw, or exit remains unchanged.
+
+Use `collect/3` for programmatic inspection:
+
+```elixir
+{result, report} =
+  EctoEcho.collect("billing.refresh", [max_occurrences: 1], fn ->
+    Billing.refresh_accounts()
+  end)
+```
+
+`collect/3` does not publish or log the report. It requires instrumentation at entry and throughout the operation. It raises `EctoEcho.ObservationError` when observation is not trustworthy.
+
+Operations are process-local. Nested operations observe their own query sets. A child process needs its own `observe/3` or `collect/3` boundary.
+
+## Findings
+
+EctoEcho groups observations by Repo, Ecto source, and tagged normalized SQL identity. A group becomes a finding only when its occurrence count is greater than `:max_occurrences`. Parameter variation, timing, and callsites do not affect grouping or classification.
+
+A finding contains:
+
+- A stable `EE-` ID derived from the operation, Repo, source, and tagged SQL identity.
+- The SQL fingerprint and occurrence count.
+- An approximate hashed parameter-set count and a `:same`, `:varied`, or `:incomplete` pattern.
+- Up to five sanitized callsites, plus other and unknown occurrence counts.
+- Total Ecto query time when it is available.
+
+Missing callsite and timing information is valid and is shown as unavailable.
+
+## Development Logger report
+
+Set `logger: true` in development. EctoEcho writes one warning for an operation with active findings. Set `logger: false` in test so async test output stays deterministic. The structured operation event is independent of Logger.
+
+## Phoenix
+
+Place the plug immediately before the router and pass the router separately from detector options:
+
+```elixir
+plug EctoEcho.Phoenix,
+  router: MyAppWeb.Router,
+  max_occurrences: 3
+
+plug MyAppWeb.Router
+```
+
+The boundary starts before router dispatch and finishes in `before_send`, before response transmission. The router gives stable names such as `GET /projects/:id`. If route information is unavailable, EctoEcho uses `METHOD route unavailable`. Existing controller and router failures are preserved. Phoenix and Plug remain optional consumer dependencies.
+
+## ExUnit
+
+Add the formatter beside the CLI formatter:
+
+```elixir
+ExUnit.start(
+  formatters: [
+    ExUnit.CLIFormatter,
+    EctoEcho.ExUnit.Formatter
+  ]
+)
+```
+
+Register each test with the required shared setup hook:
+
+```elixir
+setup context do
+  EctoEcho.ExUnit.register_test(context)
+  :ok
+end
+```
+
+The hook records the test PID, module, name, file, and line. The formatter uses bounded `$callers` and `$ancestors` lookup for child attribution. It does not propagate queries. Unattributed findings remain in the summary.
+
+At suite completion, the formatter always shows active findings, suppressed findings, completed automatic operations, and observation failures. Findings do not change ExUnit failures or exit status. Set `ex_unit_verbose: true` to include suppressed details and reasons.
+
+Private `collect/3` calls do not count as suite coverage. `observe/3` and Phoenix boundaries do.
+
+## Exclusions and suppressions
+
+Use `:exclude_sources` and `:exclude_queries` for broad infrastructure traffic. Query exclusions accept exact SQL strings or regular expressions. Excluded observations still count in `report.query_count`, but they do not enter grouping.
+
+Use a suppressor only after you review a complete finding:
+
+```elixir
+defmodule MyApp.EctoEchoSuppressions do
+  @behaviour EctoEcho.Suppressor
+
+  @impl true
+  def suppress(%EctoEcho.Finding{id: "EE-A391C2D8F410"}) do
+    {:suppress, "Dashboard widgets intentionally own separate viewer lookups."}
+  end
+
+  def suppress(_finding), do: :keep
+end
+
+config :ecto_echo, suppressor: MyApp.EctoEchoSuppressions
+```
+
+A suppression must return `:keep` or `{:suppress, non_empty_reason}`. Suppressed findings move to `report.suppressed_findings`; their reasons remain available.
+
+## Privacy and limits
+
+EctoEcho does not retain raw bound parameters, stacktrace arguments, full execution paths, or full stacktraces. Parameter hashes are approximate evidence only.
+
+SQL fingerprints can still contain sensitive literal text from preserved SQL comments or from the complete original-SQL fallback used for malformed or unsupported input. Do not put secrets in SQL text or comments.
+
+EctoEcho uses a small lexical normalizer, not a full SQL parser. It does not perform loop analysis, confidence scoring, result-cardinality analysis, query rewriting, persistence, or profiling. It does not implement a CI failure policy.
 
 ## Development
 
-Run the package checks with Mix:
+This small library intentionally has no `Justfile`. Mix aliases are its public command interface, as an explicit exception to the parent workspace command policy.
 
-```bash
+The root `.tool-versions` is authoritative. With asdf 0.16.5 and the required Erlang and Elixir plugins already registered:
+
+```console
+mix setup
 mix check
+mix docs
+mix hex.build --unpack --output _build/hex
 ```
 
-Run the opt-in PostgreSQL integration tests with a connection URL for an
-existing test database:
+The PostgreSQL integration lane is opt-in:
 
-```bash
-N_ONE_POSTGRES_URL='postgresql://user@host/database' mix test.postgres
+```console
+ECTO_ECHO_POSTGRES_URL='postgresql://user@host/database' mix test.postgres
 ```
 
-These tests use the real Ecto PostgreSQL adapter and only execute read-only
-transactions with `SELECT` and `VALUES` statements. The command fails when
-`N_ONE_POSTGRES_URL` is missing or the database is unavailable. The normal
-`mix check` command does not require this variable or a PostgreSQL server.
+The PostgreSQL database must be available. The normal SQLite integration suite does not require it.

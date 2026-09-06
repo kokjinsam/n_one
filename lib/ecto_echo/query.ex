@@ -1,4 +1,4 @@
-defmodule NOne.Query do
+defmodule EctoEcho.Query do
   @moduledoc false
 
   @enforce_keys [:fingerprint, :identity, :params]

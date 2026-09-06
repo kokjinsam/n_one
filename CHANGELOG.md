@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Rename the application and public namespace to EctoEcho without compatibility wrappers.
+- Replace enforcement with non-fatal operation diagnostics and structured completion, abort, and diagnostic-failure events.
+- Detect repeated equivalent SQL from occurrence count alone.
+- Add stable finding IDs, approximate parameter evidence, bounded sanitized callsite distributions, and reasoned suppressions.
+- Add a Phoenix route boundary, an ExUnit suite formatter, and the required test-attribution hook.
+- Add a complete root `.tool-versions`; Mix aliases remain the public command interface for this small library.
+
+The entries below describe historical releases under the former package name.
+
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]

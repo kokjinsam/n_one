@@ -1,14 +1,14 @@
-defmodule NOne.TestRouter do
+defmodule EctoEcho.TestRouter do
   @moduledoc false
 
   use Phoenix.Router
 
-  get("/ok", NOne.TestController, :ok, log: false)
-  get("/repeated", NOne.TestController, :repeated, log: false)
-  get("/exception", NOne.TestController, :exception, log: false)
+  get("/ok", EctoEcho.TestController, :ok, log: false)
+  get("/repeated", EctoEcho.TestController, :repeated, log: false)
+  get("/exception", EctoEcho.TestController, :exception, log: false)
 end
 
-defmodule NOne.TestController do
+defmodule EctoEcho.TestController do
   @moduledoc false
 
   use Phoenix.Controller, formats: [:html]
@@ -33,21 +33,21 @@ defmodule NOne.TestController do
   end
 
   defp query!(id) do
-    SQL.query!(NOne.IntegrationRepo, "SELECT ? AS id", [id])
+    SQL.query!(EctoEcho.IntegrationRepo, "SELECT ? AS id", [id])
   end
 end
 
-defmodule NOne.TestErrorText do
+defmodule EctoEcho.TestErrorText do
   @moduledoc false
 
   def render("500.text", _assigns), do: "internal server error"
 end
 
-defmodule NOne.TestEndpoint do
+defmodule EctoEcho.TestEndpoint do
   @moduledoc false
 
-  use Phoenix.Endpoint, otp_app: :n_one
+  use Phoenix.Endpoint, otp_app: :ecto_echo
 
-  plug(NOne.Phoenix, max_occurrences: 1)
-  plug(NOne.TestRouter)
+  plug(EctoEcho.Phoenix, router: EctoEcho.TestRouter, max_occurrences: 1)
+  plug(EctoEcho.TestRouter)
 end

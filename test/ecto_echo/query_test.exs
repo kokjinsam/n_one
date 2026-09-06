@@ -1,7 +1,7 @@
-defmodule NOne.QueryTest do
-  use ExUnit.Case, async: true
+defmodule EctoEcho.QueryTest do
+  use EctoEcho.Case
 
-  alias NOne.Query
+  alias EctoEcho.Query
 
   test "query/1 normalizes literals, placeholders, and whitespace" do
     assert Query.normalize(" SELECT  *  FROM users WHERE id = $12 AND name = 'Ada' AND score = 4.5 ") ==

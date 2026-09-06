@@ -1,4 +1,4 @@
-defmodule NOne.MixProject do
+defmodule EctoEcho.MixProject do
   use Mix.Project
 
   @version "0.2.0"
@@ -6,14 +6,15 @@ defmodule NOne.MixProject do
 
   def project do
     [
-      app: :n_one,
+      app: :ecto_echo,
       version: @version,
       elixir: "~> 1.18",
-      description: "Detect repeated Ecto query fingerprints inside process-local operation boundaries.",
+      description: "Detect repeated executions of equivalent Ecto SQL within logical operations.",
       source_url: @source_url,
       homepage_url: @source_url,
       elixirc_paths: elixirc_paths(Mix.env()),
-      test_coverage: [ignore_modules: [NOne.IntegrationRepo]],
+      test_coverage: [ignore_modules: [EctoEcho.IntegrationRepo]],
+      dialyzer: [plt_add_apps: [:ex_unit, :mix]],
       aliases: aliases(),
       package: package(),
       docs: docs(),
@@ -25,13 +26,13 @@ defmodule NOne.MixProject do
   def application do
     [
       extra_applications: [:logger],
-      mod: {NOne.Application, []}
+      mod: {EctoEcho.Application, []}
     ]
   end
 
   def cli do
     [
-      preferred_envs: [check: :test, "test.postgres": :test]
+      preferred_envs: [check: :test, setup: :dev, "test.postgres": :test]
     ]
   end
 
@@ -39,6 +40,7 @@ defmodule NOne.MixProject do
     [
       {:telemetry, "~> 1.3"},
       {:plug, "~> 1.16", optional: true},
+      {:phoenix, "~> 1.8.9", optional: true},
       {:code_style, "~> 0.1.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4.7", only: [:dev, :test], runtime: false},
@@ -46,7 +48,6 @@ defmodule NOne.MixProject do
       {:ecto_sqlite3, "~> 0.24.1", only: :test},
       {:postgrex, "~> 0.22.1", only: :test},
       {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
-      {:phoenix, "~> 1.8.9", only: :test},
       {:styler, "~> 1.11", only: [:dev, :test], runtime: false}
     ]
   end
@@ -60,7 +61,8 @@ defmodule NOne.MixProject do
         "test",
         "dialyzer"
       ],
-      "test.postgres": "test --include postgres test/n_one/postgres_integration_test.exs"
+      setup: ["cmd asdf install erlang", "cmd asdf install elixir", "deps.get"],
+      "test.postgres": "test --include postgres test/ecto_echo/postgres_integration_test.exs"
     ]
   end
 

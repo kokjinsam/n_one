@@ -1,4 +1,4 @@
-defmodule NOne.Application do
+defmodule EctoEcho.Application do
   @moduledoc false
 
   use Application
@@ -6,9 +6,11 @@ defmodule NOne.Application do
   @impl Application
   def start(_type, _args) do
     Supervisor.start_link(
-      [{NOne.Instrumentation, []}],
+      [{EctoEcho.Instrumentation, []}],
       strategy: :one_for_one,
-      name: NOne.Supervisor
+      max_restarts: 10,
+      max_seconds: 5,
+      name: EctoEcho.Supervisor
     )
   end
 end

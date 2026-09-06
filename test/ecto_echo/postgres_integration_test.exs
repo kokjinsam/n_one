@@ -1,15 +1,15 @@
-defmodule NOne.PostgresIntegrationTest do
-  use ExUnit.Case, async: false
+defmodule EctoEcho.PostgresIntegrationTest do
+  use EctoEcho.Case, async: false
 
   alias Ecto.Adapters.SQL
 
   @moduletag :postgres
 
   setup_all do
-    System.fetch_env!("N_ONE_POSTGRES_URL")
-    start_supervised!(NOne.PostgresRepo)
+    System.fetch_env!("ECTO_ECHO_POSTGRES_URL")
+    start_supervised!(EctoEcho.PostgresRepo)
 
-    case SQL.query(NOne.PostgresRepo, "SELECT 1", [], timeout: 1_000) do
+    case SQL.query(EctoEcho.PostgresRepo, "SELECT 1", [], timeout: 1_000) do
       {:ok, _result} -> :ok
       {:error, _error} -> raise "the PostgreSQL integration database is unavailable"
     end
@@ -20,7 +20,7 @@ defmodule NOne.PostgresIntegrationTest do
   test "unsupported identifiers remain distinct in real PostgreSQL events" do
     read_only(fn ->
       {_result, report} =
-        NOne.collect("postgres distinct identifiers", [max_occurrences: 1], fn ->
+        EctoEcho.collect("postgres distinct identifiers", [max_occurrences: 1], fn ->
           assert %{rows: [[11]]} =
                    query(~s'SELECT ☃1 FROM (VALUES (11,22)) AS t("☃1", "☃2")', [])
 
@@ -30,7 +30,6 @@ defmodule NOne.PostgresIntegrationTest do
 
       assert report.query_count == 2
       assert report.findings == []
-      assert report.indeterminate == []
     end)
   end
 
@@ -39,17 +38,16 @@ defmodule NOne.PostgresIntegrationTest do
       sql = ~s'SELECT ☃1 FROM (VALUES (11,22)) AS t("☃1", "☃2")'
 
       {_result, report} =
-        NOne.collect("postgres exact repetition", [max_occurrences: 1], fn ->
+        EctoEcho.collect("postgres exact repetition", [max_occurrences: 1], fn ->
           query(sql, [])
           query(sql, [])
         end)
 
       assert report.query_count == 2
-      assert report.indeterminate == []
 
       assert [
-               %NOne.Finding{
-                 repo: NOne.PostgresRepo,
+               %EctoEcho.Finding{
+                 repo: EctoEcho.PostgresRepo,
                  occurrences: 2
                }
              ] = report.findings
@@ -59,9 +57,9 @@ defmodule NOne.PostgresIntegrationTest do
   test "real PostgreSQL parameters distinguish identical and varied executions" do
     read_only(fn ->
       {_result, identical} =
-        NOne.collect(
+        EctoEcho.collect(
           "postgres identical parameters",
-          [max_occurrences: 1, min_parameter_variants: 2],
+          [max_occurrences: 1],
           fn ->
             query("SELECT $1::integer", [1])
             query("SELECT $1::integer", [1])
@@ -69,13 +67,12 @@ defmodule NOne.PostgresIntegrationTest do
         )
 
       assert identical.query_count == 2
-      assert identical.findings == []
-      assert identical.indeterminate == []
+      assert [%{parameter_pattern: :same}] = identical.findings
 
       {_result, varied} =
-        NOne.collect(
+        EctoEcho.collect(
           "postgres varied parameters",
-          [max_occurrences: 1, min_parameter_variants: 2],
+          [max_occurrences: 1],
           fn ->
             query("SELECT $1::integer", [1])
             query("SELECT $1::integer", [2])
@@ -83,11 +80,10 @@ defmodule NOne.PostgresIntegrationTest do
         )
 
       assert varied.query_count == 2
-      assert varied.indeterminate == []
 
       assert [
-               %NOne.Finding{
-                 repo: NOne.PostgresRepo,
+               %EctoEcho.Finding{
+                 repo: EctoEcho.PostgresRepo,
                  occurrences: 2,
                  parameter_pattern: :varied,
                  unique_param_sets: 2
@@ -99,7 +95,7 @@ defmodule NOne.PostgresIntegrationTest do
   test "real PostgreSQL query events include timing measurements" do
     read_only(fn ->
       {_result, report} =
-        NOne.collect("postgres timing", [max_occurrences: 1], fn ->
+        EctoEcho.collect("postgres timing", [max_occurrences: 1], fn ->
           query("SELECT 1", [])
           query("SELECT 1", [])
         end)
@@ -112,13 +108,13 @@ defmodule NOne.PostgresIntegrationTest do
 
   defp read_only(fun) do
     {:error, {:test_complete, result}} =
-      NOne.PostgresRepo.transaction(fn ->
+      EctoEcho.PostgresRepo.transaction(fn ->
         query("SET TRANSACTION READ ONLY", [])
-        NOne.PostgresRepo.rollback({:test_complete, fun.()})
+        EctoEcho.PostgresRepo.rollback({:test_complete, fun.()})
       end)
 
     result
   end
 
-  defp query(statement, params), do: SQL.query!(NOne.PostgresRepo, statement, params)
+  defp query(statement, params), do: SQL.query!(EctoEcho.PostgresRepo, statement, params)
 end
