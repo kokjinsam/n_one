@@ -133,12 +133,13 @@ defmodule EctoEcho.ExUnit.Formatter do
   def handle_info(
         {:ecto_echo, [:ecto_echo, :diagnostic, :failure] = event, _measurements, metadata},
         %{suite_open: true} = state
-      ), do: {:noreply, %{state | failures: [{event, metadata} | state.failures]}}
+      ) do
+    {:noreply, %{state | failures: [{event, metadata} | state.failures]}}
+  end
 
-  def handle_info(
-        {:ecto_echo, [:ecto_echo, :operation, :aborted], _measurements, _metadata},
-        %{suite_open: true} = state
-      ), do: {:noreply, %{state | aborted: state.aborted + 1}}
+  def handle_info({:ecto_echo, [:ecto_echo, :operation, :aborted], _measurements, _metadata}, %{suite_open: true} = state) do
+    {:noreply, %{state | aborted: state.aborted + 1}}
+  end
 
   def handle_info(_message, state), do: {:noreply, state}
 
