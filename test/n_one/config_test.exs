@@ -9,11 +9,14 @@ defmodule NOne.ConfigTest do
   test "operation options reject malformed values" do
     invalid_options = [
       {[on_violation: :unknown], ~r/on_violation/},
+      {[min_parameter_variants: 0], ~r/min_parameter_variants/},
       {[commands: [:select]], ~r/unknown NOne option.*commands/},
       {[ignore_sources: :none], ~r/ignore_sources/},
       {[ignore_sources: [123]], ~r/ignore_sources/},
       {[ignore_queries: :none], ~r/ignore_queries/},
-      {[ignore_queries: [123]], ~r/ignore_queries/}
+      {[ignore_queries: [123]], ~r/ignore_queries/},
+      {[application_modules: :all], ~r/application_modules/},
+      {[application_modules: ["MyApp"]], ~r/application_modules/}
     ]
 
     Enum.each(invalid_options, fn {options, message} ->
@@ -25,6 +28,21 @@ defmodule NOne.ConfigTest do
     assert_raise ArgumentError, ~r/keyword list/, fn ->
       NOne.collect("invalid options", %{}, fn -> :ok end)
     end
+  end
+
+  test "parameter variant minimum uses the application default and an operation override" do
+    previous = Application.fetch_env(:n_one, :min_parameter_variants)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:n_one, :min_parameter_variants, value)
+        :error -> Application.delete_env(:n_one, :min_parameter_variants)
+      end
+    end)
+
+    Application.put_env(:n_one, :min_parameter_variants, 2)
+    assert NOne.Config.new().min_parameter_variants == 2
+    assert NOne.Config.new(min_parameter_variants: 3).min_parameter_variants == 3
   end
 
   test "removed application options fail fast" do

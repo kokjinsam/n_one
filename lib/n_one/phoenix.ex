@@ -16,7 +16,7 @@ defmodule NOne.Phoenix do
   violation.
   """
 
-  alias NOne.OperationStack
+  alias NOne.Operation
 
   if Code.ensure_loaded?(Plug.Conn) do
     @behaviour Plug
@@ -43,7 +43,7 @@ defmodule NOne.Phoenix do
         conn
       else
         observation_token = Instrumentation.observation_token!()
-        operation_id = conn |> operation_name() |> OperationStack.open(config, :phoenix)
+        operation_id = conn |> operation_name() |> Operation.open(config, :phoenix)
 
         register_before_send(conn, fn conn ->
           finish_response(conn, operation_id, observation_token, config)
@@ -52,7 +52,7 @@ defmodule NOne.Phoenix do
     end
 
     defp finish_response(conn, operation_id, observation_token, config) do
-      case OperationStack.finish_if_open(operation_id) do
+      case Operation.finish_if_open(operation_id) do
         {:ok, report} -> enforce_response(conn, report, observation_token, config)
         :closed -> conn
       end

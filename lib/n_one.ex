@@ -9,7 +9,7 @@ defmodule NOne do
 
   alias NOne.Config
   alias NOne.Instrumentation
-  alias NOne.OperationStack
+  alias NOne.Operation
   alias NOne.Report
 
   require Logger
@@ -21,8 +21,10 @@ defmodule NOne do
 
     * `:on_violation` - `:log`, `:raise`, `:telemetry`, or `:off`
     * `:max_occurrences` - allowed occurrences before a fingerprint is reported
+    * `:min_parameter_variants` - required approximate parameter variants
     * `:ignore_sources` - exact Ecto source names to ignore
     * `:ignore_queries` - exact query strings or regular expressions to ignore
+    * `:application_modules` - optional module namespaces for sample call sites
   """
   def watch(operation, opts \\ [], fun) when is_function(fun, 0) do
     if Config.enabled?() do
@@ -49,8 +51,15 @@ defmodule NOne do
   def enforce!(report, opts_or_config \\ [])
 
   def enforce!(%Report{} = report, %Config{} = config) do
-    if Report.violation?(report) do
-      handle_violation(report, config)
+    if config.on_violation == :raise do
+      cond do
+        Report.indeterminate?(report) -> handle_observation_error(report, config)
+        Report.violation?(report) -> handle_violation(report, config)
+        true -> :ok
+      end
+    else
+      if Report.violation?(report), do: handle_violation(report, config)
+      if Report.indeterminate?(report), do: handle_observation_error(report, config)
     end
 
     :ok
@@ -74,22 +83,20 @@ defmodule NOne do
   end
 
   defp run_operation(name, config, observation_token, fun) do
-    operation_id = OperationStack.open(name, config)
+    operation_id = Operation.open(name, config)
 
     try do
       result = fun.()
       Instrumentation.ensure_observation!(observation_token)
-      report = OperationStack.finish(operation_id)
+      report = Operation.finish(operation_id)
       {result, report}
     after
-      OperationStack.close(operation_id)
+      Operation.close(operation_id)
     end
   end
 
   defp handle_violation(report, %Config{on_violation: :log}) do
-    report
-    |> Report.message()
-    |> Logger.warning()
+    Logger.warning("NOne confirmed repeated-query findings:\n" <> Report.message(report))
   end
 
   defp handle_violation(report, %Config{on_violation: :raise}) do
@@ -104,4 +111,21 @@ defmodule NOne do
   end
 
   defp handle_violation(_report, %Config{on_violation: :off}), do: :ok
+
+  defp handle_observation_error(report, %Config{on_violation: :log}) do
+    Logger.warning("NOne indeterminate repeated-query groups:\n" <> Report.observation_error_message(report))
+  end
+
+  defp handle_observation_error(report, %Config{on_violation: :raise}) do
+    raise NOne.ObservationError, report
+  end
+
+  defp handle_observation_error(report, %Config{on_violation: :telemetry}) do
+    measurements = %{query_count: report.query_count, group_count: length(report.indeterminate)}
+    metadata = %{operation: report.operation, report: report}
+
+    :telemetry.execute([:n_one, :observation_error], measurements, metadata)
+  end
+
+  defp handle_observation_error(_report, %Config{on_violation: :off}), do: :ok
 end

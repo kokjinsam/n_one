@@ -2,20 +2,24 @@ defmodule NOne.Config do
   @moduledoc false
 
   @violation_actions ~w(off log raise telemetry)a
-  @operation_options ~w(on_violation max_occurrences ignore_sources ignore_queries)a
+  @operation_options ~w(on_violation max_occurrences min_parameter_variants ignore_sources ignore_queries application_modules)a
   @removed_application_options ~w(mode max_repeats include ignore telemetry_events commands)a
 
   defstruct on_violation: :raise,
             max_occurrences: 3,
+            min_parameter_variants: 1,
             ignore_sources: [],
-            ignore_queries: []
+            ignore_queries: [],
+            application_modules: []
 
   @type violation_action :: :off | :log | :raise | :telemetry
   @type t :: %__MODULE__{
           on_violation: violation_action(),
           max_occurrences: pos_integer(),
+          min_parameter_variants: pos_integer(),
           ignore_sources: [String.t() | nil],
-          ignore_queries: [String.t() | Regex.t()]
+          ignore_queries: [String.t() | Regex.t()],
+          application_modules: [module()]
         }
 
   def new(opts \\ []) do
@@ -28,17 +32,30 @@ defmodule NOne.Config do
     max_occurrences =
       Keyword.get(opts, :max_occurrences, Keyword.get(defaults, :max_occurrences, 3))
 
+    min_parameter_variants =
+      Keyword.get(
+        opts,
+        :min_parameter_variants,
+        Keyword.get(defaults, :min_parameter_variants, 1)
+      )
+
     ignore_sources = Keyword.get(opts, :ignore_sources, Keyword.get(defaults, :ignore_sources, []))
     ignore_queries = Keyword.get(opts, :ignore_queries, Keyword.get(defaults, :ignore_queries, []))
 
+    application_modules =
+      Keyword.get(opts, :application_modules, Keyword.get(defaults, :application_modules, []))
+
     validate_on_violation!(on_violation)
     validate_max_occurrences!(max_occurrences)
+    validate_min_parameter_variants!(min_parameter_variants)
 
     %__MODULE__{
       on_violation: on_violation,
       max_occurrences: max_occurrences,
+      min_parameter_variants: min_parameter_variants,
       ignore_sources: validate_ignore_sources!(ignore_sources),
-      ignore_queries: validate_ignore_queries!(ignore_queries)
+      ignore_queries: validate_ignore_queries!(ignore_queries),
+      application_modules: validate_application_modules!(application_modules)
     }
   end
 
@@ -148,6 +165,13 @@ defmodule NOne.Config do
           "expected :max_occurrences to be a positive integer, got: #{inspect(max_occurrences)}"
   end
 
+  defp validate_min_parameter_variants!(minimum) when is_integer(minimum) and minimum >= 1, do: :ok
+
+  defp validate_min_parameter_variants!(minimum) do
+    raise ArgumentError,
+          "expected :min_parameter_variants to be a positive integer, got: #{inspect(minimum)}"
+  end
+
   defp validate_ignore_sources!(sources) when is_list(sources) do
     if Enum.all?(sources, &(is_binary(&1) or is_nil(&1))) do
       sources
@@ -172,6 +196,19 @@ defmodule NOne.Config do
 
   defp validate_ignore_queries!(queries) do
     raise ArgumentError, "expected :ignore_queries to be a list, got: #{inspect(queries)}"
+  end
+
+  defp validate_application_modules!(modules) when is_list(modules) do
+    if Enum.all?(modules, &(is_atom(&1) and &1 not in [nil, true, false])) do
+      modules
+    else
+      raise ArgumentError,
+            "expected :application_modules to contain only modules, got: #{inspect(modules)}"
+    end
+  end
+
+  defp validate_application_modules!(modules) do
+    raise ArgumentError, "expected :application_modules to be a list, got: #{inspect(modules)}"
   end
 
   defp validate_telemetry_events!(events) do

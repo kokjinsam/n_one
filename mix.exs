@@ -31,7 +31,7 @@ defmodule NOne.MixProject do
 
   def cli do
     [
-      preferred_envs: [check: :test]
+      preferred_envs: [check: :test, "test.postgres": :test]
     ]
   end
 
@@ -44,6 +44,7 @@ defmodule NOne.MixProject do
       {:dialyxir, "~> 1.4.7", only: [:dev, :test], runtime: false},
       {:ecto_sql, "~> 3.14", only: :test},
       {:ecto_sqlite3, "~> 0.24.1", only: :test},
+      {:postgrex, "~> 0.22.1", only: :test},
       {:ex_doc, "~> 0.40.0", only: :dev, runtime: false},
       {:phoenix, "~> 1.8.9", only: :test},
       {:styler, "~> 1.11", only: [:dev, :test], runtime: false}
@@ -58,7 +59,8 @@ defmodule NOne.MixProject do
         "credo --strict",
         "test",
         "dialyzer"
-      ]
+      ],
+      "test.postgres": "test --include postgres test/n_one/postgres_integration_test.exs"
     ]
   end
 

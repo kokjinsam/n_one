@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Add `min_parameter_variants`, with an application and operation default of
+  `1`, to filter repeated groups by approximate parameter variation.
+- Add Repo identity, parameter pattern, sample application call site,
+  accumulated Ecto query time, and timed-occurrence count to findings.
+- Return parameter-metadata uncertainty as explicit `indeterminate` report
+  groups. ExUnit fails on these groups, and `watch/3` applies its configured
+  action with a distinct observation error.
+
 ### Removed
 
 - Remove the misleading `commands` filter and `NOne.Finding.command` field;
@@ -12,12 +22,24 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Make `NOne.ExUnit.assert_no_repeated_queries/2` allow only one occurrence by
-  default while preserving explicit `max_occurrences` overrides.
+  default while preserving explicit occurrence and parameter overrides.
+- Group query fingerprints by metadata Repo identity and Ecto source.
+- Replace regular-expression SQL rewriting with a lexical scanner that
+  preserves quoted identifiers and comments, handles PostgreSQL dollar-quoted
+  literals, and keeps malformed input as a separate original identity.
+- Consolidate process-local operation storage and lifecycle handling in
+  `NOne.Operation`.
 
 ### Fixed
 
 - Detach query instrumentation when the application stops and fail closed when
   instrumentation disappears or restarts during an operation.
+- Keep argument values out of retained sample call sites.
+- Preserve Unicode and dollar-sign identifiers and line-comment boundaries in
+  query fingerprints. Use complete original identity for nested block comments,
+  unsupported dollar-quote tags, and PostgreSQL escape strings.
+- Report confirmed and indeterminate groups together in log and Telemetry modes
+  while preserving observation-error precedence in raise mode.
 
 ## [0.2.0] - 2026-07-10
 

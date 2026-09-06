@@ -20,10 +20,18 @@ defmodule NOne.ExUnit do
 
   defp build_assertion(operation, opts, block) do
     quote do
-      {result, report} =
-        NOne.collect(unquote(operation), Keyword.put_new(unquote(opts), :max_occurrences, 1), fn ->
-          unquote(block)
-        end)
+      options =
+        unquote(opts)
+        |> Keyword.put_new(:max_occurrences, 1)
+        |> Keyword.put_new(:min_parameter_variants, 1)
+
+      {result, report} = NOne.collect(unquote(operation), options, fn -> unquote(block) end)
+
+      if NOne.Report.indeterminate?(report) do
+        report
+        |> NOne.Report.observation_error_message()
+        |> ExUnit.Assertions.flunk()
+      end
 
       if NOne.Report.violation?(report) do
         report

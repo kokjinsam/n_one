@@ -4,7 +4,7 @@ defmodule NOne.Instrumentation do
   use GenServer
 
   alias NOne.Config
-  alias NOne.OperationStack
+  alias NOne.Operation
 
   @handler_id __MODULE__
   @phoenix_exception_event [:phoenix, :router_dispatch, :exception]
@@ -69,13 +69,13 @@ defmodule NOne.Instrumentation do
     detach()
   end
 
-  def handle_event(event, _measurements, metadata, config) do
+  def handle_event(event, measurements, metadata, config) do
     cond do
       MapSet.member?(config.query_events, event) ->
-        OperationStack.record(metadata)
+        Operation.record(measurements, metadata)
 
       event == @phoenix_exception_event ->
-        OperationStack.close_latest(:phoenix)
+        Operation.close_latest(:phoenix)
 
       true ->
         :ok
