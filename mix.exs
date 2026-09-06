@@ -8,7 +8,7 @@ defmodule EctoEcho.MixProject do
     [
       app: :ecto_echo,
       version: @version,
-      elixir: "~> 1.18",
+      elixir: "~> 1.20",
       description: "Detect repeated executions of equivalent Ecto SQL within logical operations.",
       source_url: @source_url,
       homepage_url: @source_url,

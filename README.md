@@ -6,6 +6,8 @@ EctoEcho reports a runtime fact from exercised code. A static query-in-loop Cred
 
 ## Installation
 
+EctoEcho requires Elixir 1.20 or later.
+
 Add EctoEcho to the environments where you want diagnostics:
 
 ```elixir

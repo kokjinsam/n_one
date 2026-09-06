@@ -8,6 +8,7 @@
 - Add stable finding IDs, approximate parameter evidence, bounded sanitized callsite distributions, and reasoned suppressions.
 - Add a Phoenix route boundary, an ExUnit suite formatter, and the required test-attribution hook.
 - Add a complete root `.tool-versions`; Mix aliases remain the public command interface for this small library.
+- Require Elixir 1.20 or later.
 
 The entries below describe historical releases under the former package name.
 
