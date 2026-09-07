@@ -1,20 +1,14 @@
 # EctoEcho
 
-EctoEcho detects repeated executions of equivalent Ecto SQL within logical operations. A finding is a performance diagnostic. It is not proof of an N+1 query or a correctness problem.
-
-EctoEcho reports a runtime fact from exercised code. A static query-in-loop Credo check reports a separate source-code signal. Use both signals independently.
+EctoEcho detects repeated executions of exact Ecto SQL within logical operations. A finding is a development diagnostic. It is not proof of an N+1 query or a correctness problem.
 
 ## Installation
 
 EctoEcho requires Elixir 1.20 or later.
 
-Add EctoEcho to the environments where you want diagnostics:
-
 ```elixir
 def deps do
-  [
-    {:ecto_echo, "~> 0.2", only: [:dev, :test]}
-  ]
+  [{:ecto_echo, "~> 0.2", only: [:dev, :test]}]
 end
 ```
 
@@ -25,58 +19,56 @@ config :ecto_echo,
   enabled: true,
   repos: [MyApp.Repo],
   max_occurrences: 3,
-  application_modules: [MyApp],
-  logger: config_env() == :dev
+  exclude_sources: ["schema_migrations"],
+  exclude_queries: [~r/^PRAGMA/],
+  logger: config_env() == :dev,
+  ex_unit_verbose: false
 ```
 
-Each Repo must have a normal Ecto `:telemetry_prefix`. EctoEcho attaches one handler to each resulting query event. Invalid or unknown static configuration fails when the application starts.
+Each Repo must have an Ecto `:telemetry_prefix`. EctoEcho validates and stores one configuration snapshot when its application starts. Unknown or invalid static configuration stops application startup. Configuration changes require an application restart. Module-keyed Repo and Endpoint configuration remains valid.
 
 ## Operations
 
 Use `observe/3` at a request, job, command, or event boundary:
 
 ```elixir
-EctoEcho.observe("billing.refresh", fn ->
-  Billing.refresh_accounts()
-end)
-```
-
-The wrapped work runs once. EctoEcho publishes `[:ecto_echo, :operation, :stop]` after a complete observation and returns the application result. Repeated-query findings and diagnostic failures do not replace that result. An application exception, throw, or exit remains unchanged.
-
-Use `collect/3` for programmatic inspection:
-
-```elixir
-{result, report} =
-  EctoEcho.collect("billing.refresh", [max_occurrences: 1], fn ->
+result =
+  EctoEcho.observe("billing.refresh", max_occurrences: 1, fn ->
     Billing.refresh_accounts()
   end)
 ```
 
-`collect/3` does not publish or log the report. It requires instrumentation at entry and throughout the operation. It raises `EctoEcho.ObservationError` when observation is not trustworthy.
+The function runs exactly once. EctoEcho returns its result without change. An application raise, throw, or exit also propagates without change. Invalid operation names or operation options disable observation for that call, but the function still runs once.
 
-Operations are process-local. Nested operations observe their own query sets. A child process needs its own `observe/3` or `collect/3` boundary.
+EctoEcho publishes completed reports through `[:ecto_echo, :operation, :stop]`. Diagnostic setup, completion, cleanup, reporting, and suppression are best-effort. Their failures do not replace application behavior. Missing instrumentation can cause incomplete or missing diagnostics.
+
+Operations are process-local. Nested queries belong to the inner operation and its enclosing operations. Child-process queries do not propagate automatically.
 
 ## Findings
 
-EctoEcho groups observations by Repo, Ecto source, and tagged normalized SQL identity. A group becomes a finding only when its occurrence count is greater than `:max_occurrences`. Parameter variation, timing, and callsites do not affect grouping or classification.
+EctoEcho groups observations by `{Repo, Ecto source, exact emitted SQL}`. A group becomes a finding when `occurrences > max_occurrences`. The default threshold is `3`.
 
-A finding contains:
+A finding contains only:
 
-- A stable `EE-` ID derived from the operation, Repo, source, and tagged SQL identity.
-- The SQL fingerprint and occurrence count.
-- An approximate hashed parameter-set count and a `:same`, `:varied`, or `:incomplete` pattern.
-- Up to five sanitized callsites, plus other and unknown occurrence counts.
-- Total Ecto query time when it is available.
+- A deterministic `EE-` ID derived from the operation, Repo, source, and exact SQL.
+- Repo, source, exact SQL in `query`, and occurrence count.
+- A `:same`, `:varied`, or `:unavailable` parameter pattern.
+- The first usable non-framework call site, when available.
+- A suppression reason, when suppressed.
 
-Missing callsite and timing information is valid and is shown as unavailable.
+Missing or `nil` parameters are unavailable. An empty parameter list is available. Definite variation takes priority over missing metadata. EctoEcho does not retain raw parameters, full stacktraces, stacktrace arguments, query timing aggregates, or call-site distributions.
 
-## Development Logger report
+Finding IDs use the exact-SQL algorithm. Existing IDs can change. Review any ID-based suppressions when you upgrade to this behavior.
 
-Set `logger: true` in development. EctoEcho writes one warning for an operation with active findings. Set `logger: false` in test so async test output stays deterministic. The structured operation event is independent of Logger.
+## Logger and structured reports
+
+Set `logger: true` to write one warning for each completed operation with active findings. A report with only suppressed findings does not produce this warning. All completed operations, including operations with zero findings, publish the stop event when reporting is available.
+
+The event measurements contain `query_count`, `finding_count`, and `suppressed_finding_count`. Excluded queries remain in `query_count`.
 
 ## Phoenix
 
-Place the plug immediately before the router and pass the router separately from detector options:
+Place the plug immediately before the router:
 
 ```elixir
 plug EctoEcho.Phoenix,
@@ -86,22 +78,17 @@ plug EctoEcho.Phoenix,
 plug MyAppWeb.Router
 ```
 
-The boundary starts before router dispatch and finishes in `before_send`, before response transmission. The router gives stable names such as `GET /projects/:id`. If route information is unavailable, EctoEcho uses `METHOD route unavailable`. Existing controller and router failures are preserved. Phoenix and Plug remain optional consumer dependencies.
+The boundary finishes in `before_send`. A normal error response is a completed request and can produce a report. If request execution fails before `before_send`, the application failure stays unchanged. EctoEcho discards an abandoned Phoenix boundary before a later request boundary in the same process. Stable router information produces names such as `GET /projects/:id`.
 
 ## ExUnit
 
 Add the formatter beside the CLI formatter:
 
 ```elixir
-ExUnit.start(
-  formatters: [
-    ExUnit.CLIFormatter,
-    EctoEcho.ExUnit.Formatter
-  ]
-)
+ExUnit.start(formatters: [ExUnit.CLIFormatter, EctoEcho.ExUnit.Formatter])
 ```
 
-Register each test with the required shared setup hook:
+Register each test from a shared setup hook:
 
 ```elixir
 setup context do
@@ -110,17 +97,11 @@ setup context do
 end
 ```
 
-The hook records the test PID, module, name, file, and line. The formatter uses bounded `$callers` and `$ancestors` lookup for child attribution. It does not propagate queries. Unattributed findings remain in the summary.
-
-At suite completion, the formatter always shows active findings, suppressed findings, completed automatic operations, and observation failures. Findings do not change ExUnit failures or exit status. Set `ex_unit_verbose: true` to include suppressed details and reasons.
-
-Private `collect/3` calls do not count as suite coverage. `observe/3` and Phoenix boundaries do.
+`current_test/0` reads only the current process registration. Operations in other processes can be unattributed. The stable suite summary reports active findings, suppressed findings, and observed operations. Findings never change suite failures or exit status. Set `ex_unit_verbose: true` to include suppressed details and reasons.
 
 ## Exclusions and suppressions
 
-Use `:exclude_sources` and `:exclude_queries` for broad infrastructure traffic. Query exclusions accept exact SQL strings or regular expressions. Excluded observations still count in `report.query_count`, but they do not enter grouping.
-
-Use a suppressor only after you review a complete finding:
+Application-level `:exclude_sources` and `:exclude_queries` remove groups from detection. Query exclusions accept exact SQL strings or regular expressions. Per-operation options allow only `:max_occurrences`.
 
 ```elixir
 defmodule MyApp.EctoEchoSuppressions do
@@ -128,7 +109,7 @@ defmodule MyApp.EctoEchoSuppressions do
 
   @impl true
   def suppress(%EctoEcho.Finding{id: "EE-A391C2D8F410"}) do
-    {:suppress, "Dashboard widgets intentionally own separate viewer lookups."}
+    {:suppress, "Dashboard widgets intentionally own separate lookups."}
   end
 
   def suppress(_finding), do: :keep
@@ -137,21 +118,19 @@ end
 config :ecto_echo, suppressor: MyApp.EctoEchoSuppressions
 ```
 
-A suppression must return `:keep` or `{:suppress, non_empty_reason}`. Suppressed findings move to `report.suppressed_findings`; their reasons remain available.
+A suppressor must return `:keep` or `{:suppress, nonblank_reason}`. A valid suppression moves the finding to `suppressed_findings`. An invalid result, blank reason, raise, throw, or exit leaves the finding active.
 
-## Privacy and limits
+## Limits
 
-EctoEcho does not retain raw bound parameters, stacktrace arguments, full execution paths, or full stacktraces. Parameter hashes are approximate evidence only.
+Exact SQL can contain sensitive literal text. Do not put secrets in SQL text or comments.
 
-SQL fingerprints can still contain sensitive literal text from preserved SQL comments or from the complete original-SQL fallback used for malformed or unsupported input. Do not put secrets in SQL text or comments.
-
-EctoEcho uses a small lexical normalizer, not a full SQL parser. It does not perform loop analysis, confidence scoring, result-cardinality analysis, query rewriting, persistence, or profiling. It does not implement a CI failure policy.
+EctoEcho does not normalize SQL, analyze loops or cardinality, score confidence, rewrite queries, persist reports, profile query time, enforce CI policy, or propagate observations across processes.
 
 ## Development
 
 This small library intentionally has no `Justfile`. Mix aliases are its public command interface, as an explicit exception to the parent workspace command policy.
 
-The root `.tool-versions` is authoritative. With asdf 0.16.5 and the required Erlang and Elixir plugins already registered:
+The root `.tool-versions` is authoritative. With asdf 0.16.5 and the required plugins registered:
 
 ```console
 mix setup
@@ -165,5 +144,3 @@ The PostgreSQL integration lane is opt-in:
 ```console
 ECTO_ECHO_POSTGRES_URL='postgresql://user@host/database' mix test.postgres
 ```
-
-The PostgreSQL database must be available. The normal SQLite integration suite does not require it.

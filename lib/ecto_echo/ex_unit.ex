@@ -1,7 +1,6 @@
 defmodule EctoEcho.ExUnit do
   @moduledoc "Test attribution support for the EctoEcho ExUnit formatter."
   @test_key {__MODULE__, :test}
-  @ancestry_limit 16
 
   @doc "Registers the current ExUnit test process. Call this from a shared setup hook."
   def register_test(context) when is_map(context) do
@@ -17,109 +16,40 @@ defmodule EctoEcho.ExUnit do
     :ok
   end
 
-  def current_test do
-    Process.get(@test_key) || find_test(related_pids(), MapSet.new(), @ancestry_limit)
-  end
-
-  defp related_pids do
-    dictionary_links(Process.get())
-  end
-
-  defp find_test(_pids, _seen, 0), do: nil
-  defp find_test([], _seen, _remaining), do: nil
-
-  defp find_test([pid | rest], seen, remaining) when is_pid(pid) do
-    if MapSet.member?(seen, pid) do
-      find_test(rest, seen, remaining)
-    else
-      seen = MapSet.put(seen, pid)
-
-      case registered_test(pid) do
-        {:ok, test} ->
-          test
-
-        {:next, next} ->
-          find_test(rest ++ next, seen, remaining - 1)
-
-        :gone ->
-          find_test(rest, seen, remaining - 1)
-      end
-    end
-  end
-
-  defp find_test([_other | rest], seen, remaining), do: find_test(rest, seen, remaining - 1)
-
-  defp registered_test(pid) do
-    if node(pid) == node(), do: local_registered_test(pid), else: :gone
-  end
-
-  defp local_registered_test(pid) do
-    case Process.info(pid, :dictionary) do
-      {:dictionary, dictionary} ->
-        case List.keyfind(dictionary, @test_key, 0) do
-          {@test_key, test} -> {:ok, test}
-          nil -> {:next, dictionary_links(dictionary)}
-        end
-
-      nil ->
-        :gone
-    end
-  rescue
-    ArgumentError -> :gone
-  end
-
-  defp dictionary_links(dictionary) do
-    callers = dictionary |> Keyword.get(:"$callers") |> List.wrap()
-    ancestors = dictionary |> Keyword.get(:"$ancestors") |> List.wrap()
-    callers ++ ancestors
-  end
+  def current_test, do: Process.get(@test_key)
 end
 
 defmodule EctoEcho.ExUnit.Formatter do
   @moduledoc "An additive ExUnit formatter that prints one suite-level EctoEcho summary."
   use GenServer
 
-  @events [[:ecto_echo, :operation, :stop], [:ecto_echo, :operation, :aborted], [:ecto_echo, :diagnostic, :failure]]
+  @event [:ecto_echo, :operation, :stop]
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
   @impl GenServer
   def init(_opts) do
     id = {__MODULE__, self(), make_ref()}
-    :ok = :telemetry.attach_many(id, @events, &__MODULE__.handle_telemetry/4, self())
-    {:ok, %{id: id, reports: [], failures: [], aborted: 0, operations: 0, suite_open: false, suite_started_at: nil}}
+    :ok = :telemetry.attach(id, @event, &__MODULE__.handle_telemetry/4, self())
+    {:ok, %{id: id, reports: [], operations: 0, suite_open: false, suite_started_at: nil}}
   end
 
-  def handle_telemetry(event, measurements, metadata, formatter) do
-    send(formatter, {:ecto_echo, event, measurements, metadata})
-  end
+  def handle_telemetry(event, measurements, metadata, formatter),
+    do: send(formatter, {:ecto_echo, event, measurements, metadata})
 
   @impl GenServer
   def handle_cast({:suite_started, _opts}, state),
-    do:
-      {:noreply,
-       %{
-         state
-         | reports: [],
-           failures: [],
-           aborted: 0,
-           operations: 0,
-           suite_open: true,
-           suite_started_at: System.monotonic_time()
-       }}
+    do: {:noreply, %{state | reports: [], operations: 0, suite_open: true, suite_started_at: System.monotonic_time()}}
 
   def handle_cast({:suite_finished, _times}, state) do
     state |> format_summary() |> IO.write()
-    {:noreply, close_suite(state)}
+    {:noreply, %{state | reports: [], operations: 0, suite_open: false, suite_started_at: nil}}
   end
 
   def handle_cast(_event, state), do: {:noreply, state}
 
   @impl GenServer
-  def handle_info(
-        {:ecto_echo, [:ecto_echo, :operation, :stop], _measurements, %{report: report}},
-        %{suite_open: true} = state
-      ) do
+  def handle_info({:ecto_echo, @event, _measurements, %{report: report}}, %{suite_open: true} = state) do
     if current_suite_report?(report, state) do
       reports =
         if report.findings == [] and report.suppressed_findings == [], do: state.reports, else: [report | state.reports]
@@ -128,17 +58,6 @@ defmodule EctoEcho.ExUnit.Formatter do
     else
       {:noreply, state}
     end
-  end
-
-  def handle_info(
-        {:ecto_echo, [:ecto_echo, :diagnostic, :failure] = event, _measurements, metadata},
-        %{suite_open: true} = state
-      ) do
-    {:noreply, %{state | failures: [{event, metadata} | state.failures]}}
-  end
-
-  def handle_info({:ecto_echo, [:ecto_echo, :operation, :aborted], _measurements, _metadata}, %{suite_open: true} = state) do
-    {:noreply, %{state | aborted: state.aborted + 1}}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
@@ -152,7 +71,7 @@ defmodule EctoEcho.ExUnit.Formatter do
     suppressed = Enum.flat_map(reports, &Enum.map(&1.suppressed_findings, fn finding -> {&1, finding} end))
 
     header =
-      "\nEctoEcho: #{length(active)} active finding(s) · #{length(suppressed)} suppressed · #{state.operations} observed operation(s) · #{length(state.failures)} observation failure(s) · #{state.aborted} aborted operation(s)\n"
+      "\nEctoEcho: #{length(active)} active finding(s) · #{length(suppressed)} suppressed · #{state.operations} observed operation(s)\n"
 
     details = Enum.map_join(active, "\n\n", &format_entry/1)
 
@@ -167,9 +86,6 @@ defmodule EctoEcho.ExUnit.Formatter do
 
     Enum.join([header, details, suppressed_details, guidance])
   end
-
-  defp close_suite(state),
-    do: %{state | reports: [], failures: [], aborted: 0, operations: 0, suite_open: false, suite_started_at: nil}
 
   defp format_entry({report, finding}),
     do:
@@ -189,32 +105,15 @@ defmodule EctoEcho.ExUnit.Formatter do
     do: is_integer(started_at) and started_at >= suite_started_at
 
   defp report_sort_key(report) do
-    {
-      test_sort_key(report.test),
-      to_string(report.operation),
-      Enum.map(report.findings, &finding_sort_key/1),
-      Enum.map(report.suppressed_findings, &finding_sort_key/1)
-    }
+    {test_sort_key(report.test), to_string(report.operation), Enum.map(report.findings, &finding_sort_key/1),
+     Enum.map(report.suppressed_findings, &finding_sort_key/1)}
   end
 
-  defp finding_sort_key(finding) do
-    {
-      finding.id,
-      inspect(finding.repo),
-      inspect(finding.source),
-      finding.fingerprint,
-      finding.occurrences,
-      finding.unique_param_sets,
-      finding.parameter_pattern,
-      Enum.map(finding.call_sites, &call_site_sort_key/1),
-      finding.other_call_site_occurrences,
-      finding.unknown_call_site_occurrences,
-      finding.total_time,
-      finding.timed_occurrences,
-      finding.suppression_reason
-    }
-  end
+  defp finding_sort_key(finding),
+    do:
+      {finding.id, inspect(finding.repo), inspect(finding.source), finding.query, finding.occurrences,
+       finding.parameter_pattern, call_site_sort_key(finding.call_site), finding.suppression_reason}
 
-  defp call_site_sort_key(site),
-    do: {inspect(site.module), site.function, site.arity, site.file, site.line, site.occurrences}
+  defp call_site_sort_key(nil), do: nil
+  defp call_site_sort_key(site), do: {inspect(site.module), site.function, site.arity, site.file, site.line}
 end

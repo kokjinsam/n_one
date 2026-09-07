@@ -6,7 +6,7 @@ defmodule EctoEcho.FormatterFixtureTest do
     second = run_fixture()
 
     assert first =~ "Result: 2 passed"
-    assert first =~ "EctoEcho: 2 active finding(s) · 0 suppressed · 2 observed operation(s) · 0 observation failure(s)"
+    assert first =~ "EctoEcho: 2 active finding(s) · 0 suppressed · 2 observed operation(s)"
     assert first =~ "EctoEcho.FormatterRegisteredFixtureTest"
     assert first =~ "Test: unavailable"
     assert summary(first) == summary(second)
@@ -27,9 +27,9 @@ defmodule EctoEcho.FormatterFixtureTest do
   end
 
   test "formatter sorting uses stable active and suppressed finding content" do
-    previous = Application.get_env(:ecto_echo, :ex_unit_verbose)
-    on_exit(fn -> restore_env(:ex_unit_verbose, previous) end)
-    Application.put_env(:ecto_echo, :ex_unit_verbose, true)
+    previous = EctoEcho.Config.snapshot()
+    on_exit(fn -> :persistent_term.put({EctoEcho.Config, :snapshot}, previous) end)
+    :persistent_term.put({EctoEcho.Config, :snapshot}, %{previous | ex_unit_verbose: true})
 
     other_pid = spawn(fn -> :ok end)
     test = %{module: __MODULE__, name: :same, file: "same.exs", line: 10, pid: self()}
@@ -50,7 +50,7 @@ defmodule EctoEcho.FormatterFixtureTest do
     reverse = render(fn -> Enum.reverse(reports.()) end)
 
     expected_counts =
-      "EctoEcho: 6 active finding(s) · 6 suppressed · 6 observed operation(s) · 0 observation failure(s)"
+      "EctoEcho: 6 active finding(s) · 6 suppressed · 6 observed operation(s)"
 
     assert forward =~ expected_counts
     assert reverse =~ expected_counts
@@ -113,17 +113,11 @@ defmodule EctoEcho.FormatterFixtureTest do
       id: "EE-SAME",
       repo: EctoEcho.IntegrationRepo,
       source: "same",
-      fingerprint: "SELECT ?",
+      query: "SELECT ?",
       occurrences: occurrences,
-      unique_param_sets: occurrences,
-      parameter_pattern: :varied,
-      total_time: occurrences,
-      timed_occurrences: occurrences
+      parameter_pattern: :varied
     }
   end
 
   defp suppressed_finding(reason), do: %{finding(2) | suppression_reason: reason}
-
-  defp restore_env(key, nil), do: Application.delete_env(:ecto_echo, key)
-  defp restore_env(key, value), do: Application.put_env(:ecto_echo, key, value)
 end

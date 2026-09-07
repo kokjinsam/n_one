@@ -1,62 +1,72 @@
 defmodule EctoEcho.Config do
   @moduledoc false
 
-  @operation_options ~w(max_occurrences exclude_sources exclude_queries application_modules suppressor)a
-  @application_options [:enabled, :repos, :logger, :ex_unit_verbose | @operation_options]
-  @removed_options ~w(mode max_repeats include ignore telemetry_events commands on_violation min_parameter_variants ignore_sources ignore_queries)a
+  @key {__MODULE__, :snapshot}
+  @application_options ~w(enabled repos max_occurrences exclude_sources exclude_queries suppressor logger ex_unit_verbose)a
+  @operation_options [:max_occurrences]
 
-  defstruct max_occurrences: 3,
+  defstruct enabled: true,
+            repos: [],
+            max_occurrences: 3,
             exclude_sources: [],
             exclude_queries: [],
-            application_modules: [],
-            suppressor: nil
+            suppressor: nil,
+            logger: true,
+            ex_unit_verbose: false,
+            telemetry_events: []
 
   @type t :: %__MODULE__{
+          enabled: boolean(),
+          repos: [module()],
           max_occurrences: pos_integer(),
           exclude_sources: [String.t() | nil],
           exclude_queries: [String.t() | Regex.t()],
-          application_modules: [module()],
-          suppressor: module() | nil
+          suppressor: module() | nil,
+          logger: boolean(),
+          ex_unit_verbose: boolean(),
+          telemetry_events: [[atom()]]
         }
 
-  def new(opts \\ []) do
-    validate_application_env!()
-    validate_keyword!(opts)
-    reject_unknown!(opts, @operation_options, "EctoEcho operation")
-    defaults = Application.get_all_env(:ecto_echo)
-
-    %__MODULE__{
-      max_occurrences: positive_integer!(value(opts, defaults, :max_occurrences, 3), :max_occurrences),
-      exclude_sources: sources!(value(opts, defaults, :exclude_sources, [])),
-      exclude_queries: queries!(value(opts, defaults, :exclude_queries, [])),
-      application_modules: modules!(value(opts, defaults, :application_modules, [])),
-      suppressor: suppressor!(value(opts, defaults, :suppressor, nil))
-    }
-  end
-
-  def validate_application_env! do
+  def load! do
     env = Application.get_all_env(:ecto_echo)
-    removed = env |> Keyword.keys() |> Enum.filter(&(&1 in @removed_options))
-    if removed != [], do: raise(ArgumentError, "removed EctoEcho configuration key(s): #{inspect(removed)}")
-
-    unknown = env |> Keyword.keys() |> Enum.reject(&(&1 in @application_options or repo_config_key?(&1)))
+    unknown = env |> Keyword.keys() |> Enum.reject(&(&1 in @application_options or module_config_key?(&1)))
     if unknown != [], do: raise(ArgumentError, "unknown EctoEcho configuration key(s): #{inspect(unknown)}")
+    repos = repos!(Keyword.get(env, :repos, []))
 
-    boolean!(Keyword.get(env, :enabled, true), :enabled)
-    boolean!(Keyword.get(env, :logger, true), :logger)
-    boolean!(Keyword.get(env, :ex_unit_verbose, false), :ex_unit_verbose)
-    repos!(Keyword.get(env, :repos, []))
-    validate_defaults!(env)
-    :ok
+    config = %__MODULE__{
+      enabled: boolean!(Keyword.get(env, :enabled, true), :enabled),
+      repos: repos,
+      max_occurrences: positive_integer!(Keyword.get(env, :max_occurrences, 3), :max_occurrences),
+      exclude_sources: sources!(Keyword.get(env, :exclude_sources, [])),
+      exclude_queries: queries!(Keyword.get(env, :exclude_queries, [])),
+      suppressor: suppressor!(Keyword.get(env, :suppressor)),
+      logger: boolean!(Keyword.get(env, :logger, true), :logger),
+      ex_unit_verbose: boolean!(Keyword.get(env, :ex_unit_verbose, false), :ex_unit_verbose),
+      telemetry_events: repos |> Enum.map(&repo_event!/1) |> Enum.uniq()
+    }
+
+    :persistent_term.put(@key, config)
+    config
   end
 
-  def enabled?, do: Application.get_env(:ecto_echo, :enabled, true)
-  def logger?, do: Application.get_env(:ecto_echo, :logger, true)
-  def ex_unit_verbose?, do: Application.get_env(:ecto_echo, :ex_unit_verbose, false)
+  def snapshot, do: :persistent_term.get(@key)
 
-  def telemetry_events do
-    :ecto_echo |> Application.get_env(:repos, []) |> Enum.map(&repo_event!/1) |> Enum.uniq()
+  def operation(opts) do
+    with :ok <- keyword(opts),
+         :ok <- known_options(opts),
+         {:ok, max_occurrences} <- positive_integer(Keyword.get(opts, :max_occurrences, snapshot().max_occurrences)) do
+      {:ok, %{snapshot() | max_occurrences: max_occurrences}}
+    else
+      _invalid -> :error
+    end
+  catch
+    _kind, _reason -> :error
   end
+
+  def enabled?, do: snapshot().enabled
+  def logger?, do: snapshot().logger
+  def ex_unit_verbose?, do: snapshot().ex_unit_verbose
+  def telemetry_events, do: snapshot().telemetry_events
 
   def excluded?(%__MODULE__{} = config, source, query) do
     source in config.exclude_sources or
@@ -66,39 +76,11 @@ defmodule EctoEcho.Config do
       end)
   end
 
-  defp validate_defaults!(env) do
-    positive_integer!(Keyword.get(env, :max_occurrences, 3), :max_occurrences)
-    sources!(Keyword.get(env, :exclude_sources, []))
-    queries!(Keyword.get(env, :exclude_queries, []))
-    modules!(Keyword.get(env, :application_modules, []))
-    suppressor!(Keyword.get(env, :suppressor))
-  end
-
-  defp repo_event!(repo) when is_atom(repo) do
-    prefix = if Code.ensure_loaded?(repo) and function_exported?(repo, :config, 0), do: repo.config()[:telemetry_prefix]
-
-    if is_list(prefix) and prefix != [] and Enum.all?(prefix, &is_atom/1) do
-      Enum.concat(prefix, [:query])
-    else
-      raise ArgumentError, "configured Repo #{inspect(repo)} must expose a non-empty atom telemetry prefix"
-    end
-  end
-
-  defp repo_event!(repo), do: raise(ArgumentError, "expected :repos to contain modules, got: #{inspect(repo)}")
-  defp value(opts, defaults, key, fallback), do: Keyword.get(opts, key, Keyword.get(defaults, key, fallback))
-
-  defp validate_keyword!(opts) when is_list(opts),
-    do: if(Keyword.keyword?(opts), do: :ok, else: raise(ArgumentError, "expected options to be a keyword list"))
-
-  defp validate_keyword!(opts), do: raise(ArgumentError, "expected options to be a keyword list, got: #{inspect(opts)}")
-
-  defp reject_unknown!(opts, allowed, label) do
-    case Keyword.keys(opts) -- allowed do
-      [] -> :ok
-      keys -> raise ArgumentError, "unknown #{label} option(s): #{inspect(keys)}"
-    end
-  end
-
+  defp keyword(opts) when is_list(opts), do: if(Keyword.keyword?(opts), do: :ok, else: :error)
+  defp keyword(_opts), do: :error
+  defp known_options(opts), do: if(Keyword.keys(opts) -- @operation_options == [], do: :ok, else: :error)
+  defp positive_integer(value) when is_integer(value) and value > 0, do: {:ok, value}
+  defp positive_integer(_value), do: :error
   defp positive_integer!(value, _key) when is_integer(value) and value > 0, do: value
 
   defp positive_integer!(value, key),
@@ -122,18 +104,23 @@ defmodule EctoEcho.Config do
   end
 
   defp queries!(value), do: raise(ArgumentError, "expected :exclude_queries to be a list, got: #{inspect(value)}")
-
-  defp modules!(values) when is_list(values) do
-    if Enum.all?(values, &(is_atom(&1) and &1 not in [nil, true, false])),
-      do: values,
-      else: raise(ArgumentError, "expected :application_modules to contain modules")
-  end
-
-  defp modules!(value), do: raise(ArgumentError, "expected :application_modules to be a list, got: #{inspect(value)}")
-  defp repos!(values) when is_list(values), do: Enum.each(values, &repo_event!/1)
+  defp repos!(values) when is_list(values), do: Enum.map(values, &repo!/1)
   defp repos!(value), do: raise(ArgumentError, "expected :repos to be a list, got: #{inspect(value)}")
+  defp repo!(repo) when is_atom(repo) and repo not in [nil, true, false], do: repo
+  defp repo!(repo), do: raise(ArgumentError, "expected :repos to contain modules, got: #{inspect(repo)}")
   defp suppressor!(nil), do: nil
   defp suppressor!(module) when is_atom(module), do: module
   defp suppressor!(value), do: raise(ArgumentError, "expected :suppressor to be a module or nil, got: #{inspect(value)}")
-  defp repo_config_key?(key), do: is_atom(key) and key |> Atom.to_string() |> String.starts_with?("Elixir.")
+
+  defp repo_event!(repo) do
+    prefix = if Code.ensure_loaded?(repo) and function_exported?(repo, :config, 0), do: repo.config()[:telemetry_prefix]
+
+    if is_list(prefix) and prefix != [] and Enum.all?(prefix, &is_atom/1) do
+      Enum.concat(prefix, [:query])
+    else
+      raise ArgumentError, "configured Repo #{inspect(repo)} must expose a non-empty atom telemetry prefix"
+    end
+  end
+
+  defp module_config_key?(key), do: is_atom(key) and key |> Atom.to_string() |> String.starts_with?("Elixir.")
 end

@@ -1,111 +1,53 @@
 defmodule EctoEcho do
   @moduledoc """
-  Detects repeated executions of equivalent Ecto SQL within logical operations.
+  Detects repeated executions of exact Ecto SQL within logical operations.
 
-  `collect/3` returns a report without presenting it. `observe/3` publishes
-  non-fatal diagnostics. Operations are process-local and may be nested.
+  `observe/3` is a best-effort diagnostic. Operations are process-local and may
+  be nested. Configuration is loaded when the EctoEcho application starts.
   """
 
   alias EctoEcho.Config
-  alias EctoEcho.Instrumentation
   alias EctoEcho.Operation
+  alias EctoEcho.Reporter
 
   @doc """
-  Runs `fun` inside an operation and returns `{result, report}`.
+  Runs a zero-argument function inside a best-effort observation boundary.
 
-  Raises `EctoEcho.ObservationError` when query instrumentation is unavailable.
+  The function runs exactly once. Its result, raise, throw, or exit is preserved.
+  Invalid operation names and operation options disable observation for that call.
   """
-  def collect(operation, opts \\ [], fun) when is_function(fun, 0) do
-    config = Config.new(opts)
-    Operation.validate_name!(operation)
-    observation_token = Instrumentation.observation_token!()
-    operation_id = Operation.open(operation, config, :collect)
+  def observe(operation, opts \\ [], fun) when is_function(fun, 0) do
+    operation_id = safe_open(operation, opts)
 
     try do
       result = fun.()
-      Instrumentation.ensure_observation!(observation_token)
-      {result, Operation.finish(operation_id)}
-    after
-      Operation.close(operation_id)
-    end
-  end
-
-  @doc """
-  Runs `fun` in an automatically reported, non-fatal observation boundary.
-
-  Application results and failures are preserved. Diagnostic failures are
-  published separately and never replace application behavior.
-  """
-  def observe(operation, opts \\ [], fun) when is_function(fun, 0) do
-    config = Config.new(opts)
-    Operation.validate_name!(operation)
-
-    if Config.enabled?() do
-      case Instrumentation.observation_token() do
-        {:ok, token} -> observe_instrumented(operation, config, token, fun)
-        :unavailable -> run_without_observation(operation, :instrumentation_unavailable_at_start, fun)
-      end
-    else
-      fun.()
-    end
-  end
-
-  defp observe_instrumented(operation, config, token, fun) do
-    operation_id = Operation.open(operation, config, :observe)
-
-    try do
-      result = run_application(operation, fun)
-      finish_observation(operation_id, operation, token)
+      safe_finish(operation_id)
       result
     after
-      Operation.close(operation_id)
+      safe_close(operation_id)
     end
   end
 
-  defp run_application(operation, fun) do
-    fun.()
-  catch
-    kind, reason ->
-      safe_diagnostic(fn -> EctoEcho.Reporter.aborted(operation, kind, reason) end)
-      :erlang.raise(kind, reason, __STACKTRACE__)
-  end
-
-  defp finish_observation(operation_id, operation, token) do
-    if Instrumentation.ensure_observation(token) == :ok do
-      complete_automatic(operation_id, operation)
+  defp safe_open(operation, opts) do
+    with true <- Config.enabled?(),
+         :ok <- Operation.valid_name(operation),
+         {:ok, config} <- Config.operation(opts) do
+      Operation.open(operation, config, :observe)
     else
-      safe_diagnostic(fn -> EctoEcho.Reporter.diagnostic_failure(operation, :instrumentation_changed) end)
+      _disabled -> nil
     end
   catch
-    kind, reason ->
-      diagnostic = {:reporting_failed, diagnostic_message(kind, reason)}
-      safe_diagnostic(fn -> EctoEcho.Reporter.diagnostic_failure(operation, diagnostic) end)
+    _kind, _reason -> nil
   end
 
-  defp complete_automatic(operation_id, operation) do
-    {:completed, report, diagnostics} = Operation.finish_automatic(operation_id)
+  defp safe_finish(nil), do: :ok
+  defp safe_finish(id), do: safe(fn -> with {:ok, report} <- Operation.finish(id), do: Reporter.publish(report) end)
+  defp safe_close(nil), do: :ok
+  defp safe_close(id), do: safe(fn -> Operation.close(id) end)
 
-    Enum.each(diagnostics, fn diagnostic ->
-      safe_diagnostic(fn -> EctoEcho.Reporter.diagnostic_failure(operation, diagnostic) end)
-    end)
-
-    EctoEcho.Reporter.publish(report)
-  end
-
-  defp run_without_observation(operation, reason, fun) do
-    safe_diagnostic(fn -> EctoEcho.Reporter.diagnostic_failure(operation, reason) end)
-    run_application(operation, fun)
-  end
-
-  defp safe_diagnostic(fun) do
+  defp safe(fun) do
     fun.()
   catch
     _kind, _reason -> :ok
   end
-
-  defp diagnostic_message(:error, error) do
-    if is_exception(error), do: Exception.message(error), else: inspect(error)
-  end
-
-  defp diagnostic_message(kind, reason), do: "#{kind}: #{inspect(reason)}"
 end

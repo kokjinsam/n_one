@@ -3,8 +3,8 @@ defmodule EctoEcho.FormatterRegisteredFixtureTest do
 
   @event [:ecto_echo_test, :repo, :query]
 
-  test "attributes a caller-related child" do
-    fn -> EctoEcho.observe("child operation", [max_occurrences: 1], &repeat/0) end |> Task.async() |> Task.await()
+  test "attributes a directly registered operation" do
+    EctoEcho.observe("registered operation", [max_occurrences: 1], &repeat/0)
   end
 
   defp repeat do

@@ -9,32 +9,18 @@ defmodule EctoEcho.Text do
   end
 
   def format_finding(finding) do
-    sites =
-      case finding.call_sites do
-        [] -> "  Call sites: unavailable"
-        values -> "  Call sites:\n" <> Enum.map_join(values, "\n", &format_call_site/1)
-      end
+    call_site = if finding.call_site, do: format_call_site(finding.call_site), else: "unavailable"
 
     String.trim_trailing("""
     #{finding.id}
       Repo: #{inspect(finding.repo)}
       Source: #{inspect(finding.source)}
-      SQL: #{finding.fingerprint}
+      SQL: #{finding.query}
       Occurrences: #{finding.occurrences}
-      Parameter evidence: #{finding.parameter_pattern} (#{finding.unique_param_sets} approximate unique set(s))
-    #{sites}
-      Other call-site occurrences: #{finding.other_call_site_occurrences}
-      Unknown call-site occurrences: #{finding.unknown_call_site_occurrences}
-      Ecto query time: #{time(finding)}
+      Parameter evidence: #{finding.parameter_pattern}
+      Call site: #{call_site}
     """)
   end
 
-  defp format_call_site(site),
-    do: "    #{site.occurrences}x #{inspect(site.module)}.#{site.function}/#{site.arity} at #{site.file}:#{site.line}"
-
-  defp time(%{timed_occurrences: 0}), do: "unavailable"
-
-  defp time(finding),
-    do:
-      "#{System.convert_time_unit(finding.total_time, :native, :microsecond)} microsecond(s) across #{finding.timed_occurrences} occurrence(s)"
+  defp format_call_site(site), do: "#{inspect(site.module)}.#{site.function}/#{site.arity} at #{site.file}:#{site.line}"
 end

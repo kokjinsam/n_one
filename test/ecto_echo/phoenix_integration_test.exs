@@ -3,31 +3,10 @@ defmodule EctoEcho.PhoenixIntegrationTest do
 
   import Phoenix.ConnTest
 
+  alias Ecto.Adapters.SQL
+
   @endpoint EctoEcho.TestEndpoint
   @stop [:ecto_echo, :operation, :stop]
-  @failure [:ecto_echo, :diagnostic, :failure]
-  @aborted [:ecto_echo, :operation, :aborted]
-
-  defmodule RaisingSuppressor do
-    @moduledoc false
-    @behaviour EctoEcho.Suppressor
-
-    def suppress(_finding), do: raise("suppressor unavailable")
-  end
-
-  defmodule ThrowingSuppressor do
-    @moduledoc false
-    @behaviour EctoEcho.Suppressor
-
-    def suppress(_finding), do: throw(:suppressor_unavailable)
-  end
-
-  defmodule ExitingSuppressor do
-    @moduledoc false
-    @behaviour EctoEcho.Suppressor
-
-    def suppress(_finding), do: exit(:suppressor_unavailable)
-  end
 
   setup_all do
     start_supervised!(EctoEcho.IntegrationRepo)
@@ -37,12 +16,8 @@ defmodule EctoEcho.PhoenixIntegrationTest do
 
   setup do
     id = {__MODULE__, make_ref()}
-    :ok = :telemetry.attach_many(id, [@stop, @failure, @aborted], &__MODULE__.forward/4, self())
-
-    on_exit(fn ->
-      :telemetry.detach(id)
-      ensure_instrumentation()
-    end)
+    :ok = :telemetry.attach(id, @stop, &__MODULE__.forward/4, self())
+    on_exit(fn -> :telemetry.detach(id) end)
   end
 
   test "successful repeated-query response is preserved and uses the route pattern" do
@@ -50,79 +25,100 @@ defmodule EctoEcho.PhoenixIntegrationTest do
     assert_receive {:report, %{operation: "GET /repeated", findings: [_]}}
   end
 
-  test "successful zero-finding response publishes a completed operation" do
-    assert build_conn() |> get("/ok") |> response(200) == "ok"
-    assert_receive {:report, %{operation: "GET /ok", findings: []}}
+  test "an explicit error response completes at before_send" do
+    assert build_conn() |> get("/error") |> response(500) == "expected error"
+    assert_receive {:report, %{operation: "GET /error", query_count: 1, findings: []}}
   end
 
-  test "controller exception remains the original exception" do
+  test "an exception rendered as an error response completes and later requests stay separate" do
     assert {500, _headers, "internal server error"} = assert_error_sent(500, fn -> get(build_conn(), "/exception") end)
+    assert_receive {:report, %{operation: "GET /exception", query_count: 2, findings: [_]}}
 
-    assert_receive {:aborted,
-                    %{operation: "GET /exception", kind: :error, reason: %RuntimeError{message: "controller failed"}}}
-
-    refute_receive {:report, %{operation: "GET /exception"}}
-  end
-
-  test "missing instrumentation does not change a successful response" do
-    :ok = :telemetry.detach(EctoEcho.Instrumentation)
     assert build_conn() |> get("/ok") |> response(200) == "ok"
-    assert_receive {:failure, %{operation: "GET /ok", reason: :instrumentation_unavailable_at_start}}
+    assert_receive {:report, %{operation: "GET /ok", query_count: 1, findings: []}}
   end
 
-  test "suppression errors, throws, and exits preserve a successful response" do
-    Enum.each([RaisingSuppressor, ThrowingSuppressor, ExitingSuppressor], &assert_suppression_failure/1)
+  test "sending a response inside observe preserves the observation" do
+    conn =
+      :get
+      |> Plug.Test.conn("/observed")
+      |> EctoEcho.Phoenix.call(EctoEcho.Phoenix.init([]))
+
+    assert {:handler_result, %{state: :sent, status: 200, resp_body: "ok"}} =
+             EctoEcho.observe(:handler, [], fn ->
+               query!(1)
+               conn = Plug.Conn.send_resp(conn, 200, "ok")
+               query!(2)
+               {:handler_result, conn}
+             end)
+
+    assert_receive {:report, %{operation: "GET route unavailable", query_count: 1}}
+    assert_receive {:report, %{operation: :handler, query_count: 2}}
   end
 
-  def forward(@failure, _measurements, metadata, pid), do: send(pid, {:failure, metadata})
-  def forward(@aborted, _measurements, metadata, pid), do: send(pid, {:aborted, metadata})
+  test "a caught Phoenix failure leaves no state above enclosing operations" do
+    assert {:caught, %Plug.Conn{} = abandoned_conn} =
+             EctoEcho.observe(:enclosing, [], fn ->
+               result =
+                 EctoEcho.observe(:outer, [], fn ->
+                   conn = EctoEcho.Phoenix.call(Plug.Test.conn(:get, "/abandoned"), EctoEcho.Phoenix.init([]))
+
+                   try do
+                     raise "controller failed"
+                   rescue
+                     error in RuntimeError ->
+                       assert Exception.message(error) == "controller failed"
+                       {:caught, conn}
+                   end
+                 end)
+
+               assert_receive {:report, %{operation: :outer, query_count: 0}}
+               assert :later_result = EctoEcho.observe(:later, [], fn -> query!(1) end)
+               assert_receive {:report, %{operation: :later, query_count: 1}}
+
+               assert %{state: :sent} = Plug.Conn.send_resp(elem(result, 1), 200, "late")
+               refute_receive {:report, %{operation: "GET route unavailable"}}
+
+               result
+             end)
+
+    assert abandoned_conn.state == :unset
+    assert_receive {:report, %{operation: :enclosing, query_count: 1}}
+  end
+
+  test "a propagated Phoenix failure leaves no state above enclosing operations" do
+    assert :application_failed =
+             EctoEcho.observe(:enclosing, [], fn ->
+               assert catch_throw(
+                        EctoEcho.observe(:outer, [], fn ->
+                          conn =
+                            EctoEcho.Phoenix.call(
+                              Plug.Test.conn(:get, "/abandoned"),
+                              EctoEcho.Phoenix.init([])
+                            )
+
+                          send(self(), {:abandoned_conn, conn})
+                          throw(:application_failed)
+                        end)
+                      ) == :application_failed
+
+               assert_receive {:abandoned_conn, abandoned_conn}
+               assert :later_result = EctoEcho.observe(:later, [], fn -> query!(2) end)
+               assert_receive {:report, %{operation: :later, query_count: 1}}
+
+               assert %{state: :sent} = Plug.Conn.send_resp(abandoned_conn, 200, "late")
+               refute_receive {:report, %{operation: "GET route unavailable"}}
+
+               :application_failed
+             end)
+
+    assert_receive {:report, %{operation: :enclosing, query_count: 1}}
+  end
+
   def forward(_event, _measurements, %{report: report}, pid), do: send(pid, {:report, report})
 
-  defp assert_suppression_failure(suppressor) do
-    conn = Plug.Test.conn(:get, "/diagnostic")
-    observed_conn = EctoEcho.Phoenix.call(conn, EctoEcho.Phoenix.init(max_occurrences: 1, suppressor: suppressor))
-    emit([1])
-    emit([2])
-
-    assert %{state: :sent, status: 200, resp_body: "ok"} = Plug.Conn.send_resp(observed_conn, 200, "ok")
-    assert_receive {:failure, %{operation: "GET route unavailable", reason: {:suppression_failed, _message}}}
-    assert_receive {:report, %{operation: "GET route unavailable", findings: [_]}}
-    refute_receive {:aborted, %{operation: "GET route unavailable"}}
+  defp query!(id) do
+    SQL.query!(EctoEcho.IntegrationRepo, "SELECT ? AS id", [id])
+    :later_result
   end
-
-  defp emit(params) do
-    :telemetry.execute([:ecto_echo_test, :repo, :query], %{}, %{
-      repo: EctoEcho.IntegrationRepo,
-      source: "posts",
-      query: "SELECT * FROM posts WHERE id = $1",
-      params: params
-    })
-  end
-
-  defp ensure_instrumentation do
-    if !EctoEcho.Instrumentation.query_handler_installed?() do
-      old = Process.whereis(EctoEcho.Instrumentation)
-      GenServer.stop(old)
-      await_restart(old, 50)
-    end
-  end
-
-  defp await_restart(_old, 0), do: flunk("instrumentation did not restart")
-
-  defp await_restart(old, attempts) do
-    case Process.whereis(EctoEcho.Instrumentation) do
-      pid when is_pid(pid) and pid != old ->
-        if EctoEcho.Instrumentation.query_handler_installed?(), do: :ok, else: retry(old, attempts)
-
-      _pid ->
-        retry(old, attempts)
-    end
-  end
-
-  defp retry(old, attempts),
-    do:
-      (
-        Process.sleep(10)
-        await_restart(old, attempts - 1)
-      )
 end

@@ -5,6 +5,7 @@ defmodule EctoEcho.TestRouter do
 
   get("/ok", EctoEcho.TestController, :ok, log: false)
   get("/repeated", EctoEcho.TestController, :repeated, log: false)
+  get("/error", EctoEcho.TestController, :error, log: false)
   get("/exception", EctoEcho.TestController, :exception, log: false)
 end
 
@@ -24,6 +25,11 @@ defmodule EctoEcho.TestController do
     query!(1)
     query!(2)
     Plug.Conn.send_resp(conn, 200, "ok")
+  end
+
+  def error(conn, _params) do
+    query!(1)
+    Plug.Conn.send_resp(conn, 500, "expected error")
   end
 
   def exception(_conn, _params) do

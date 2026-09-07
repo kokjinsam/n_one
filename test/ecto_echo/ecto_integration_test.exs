@@ -9,23 +9,26 @@ defmodule EctoEcho.EctoIntegrationTest do
     :ok
   end
 
-  test "real SQLite queries produce one Repo-scoped finding with timing and callsites" do
-    {_result, report} =
-      EctoEcho.collect("sqlite", [max_occurrences: 1, application_modules: [__MODULE__]], fn ->
+  test "real SQLite queries produce an exact-SQL finding" do
+    report =
+      observe_report("sqlite", fn ->
         SQL.query!(EctoEcho.IntegrationRepo, "SELECT ? AS id", [1])
         SQL.query!(EctoEcho.IntegrationRepo, "SELECT ? AS id", [2])
       end)
 
-    assert [%EctoEcho.Finding{repo: EctoEcho.IntegrationRepo, occurrences: 2, parameter_pattern: :varied} = finding] =
-             report.findings
-
-    assert finding.timed_occurrences == 2
-    assert finding.unknown_call_site_occurrences == 2
+    assert [
+             %EctoEcho.Finding{
+               repo: EctoEcho.IntegrationRepo,
+               query: "SELECT ? AS id",
+               occurrences: 2,
+               parameter_pattern: :varied
+             }
+           ] = report.findings
   end
 
   test "Repos that share a Telemetry prefix remain separate" do
-    {_result, report} =
-      EctoEcho.collect("repos", [max_occurrences: 1], fn ->
+    report =
+      observe_report("repos", fn ->
         SQL.query!(EctoEcho.IntegrationRepo, "SELECT ? AS id", [1])
         SQL.query!(EctoEcho.SharedPrefixRepo, "SELECT ? AS id", [2])
       end)
@@ -33,4 +36,15 @@ defmodule EctoEcho.EctoIntegrationTest do
     assert report.query_count == 2
     assert report.findings == []
   end
+
+  defp observe_report(operation, fun) do
+    id = {__MODULE__, make_ref()}
+    :ok = :telemetry.attach(id, [:ecto_echo, :operation, :stop], &__MODULE__.forward/4, self())
+    EctoEcho.observe(operation, [max_occurrences: 1], fun)
+    assert_receive {:report, report}
+    :telemetry.detach(id)
+    report
+  end
+
+  def forward(_event, _measurements, %{report: report}, pid), do: send(pid, {:report, report})
 end
